@@ -445,3 +445,8 @@ p.sub{margin-bottom:22px}
 .cloud-retry{padding:2px 8px;border-radius:99px;font-size:.72rem;font-weight:600;border:1px solid var(--d);background:transparent;color:var(--d);cursor:pointer}
 .cloud-retry:hover{background:color-mix(in srgb,var(--d) 12%,var(--card))}
 .cloud-banner{margin-bottom:12px;padding:10px 14px;border-radius:12px;border:1px solid color-mix(in srgb,var(--d) 38%,var(--line));background:color-mix(in srgb,var(--d) 10%,var(--card));color:var(--d);font-size:.84rem;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.auth-oauth{margin-top:12px;display:flex;flex-direction:column;gap:12px}
+.auth-or{display:flex;align-items:center;gap:10px;color:var(--mute);font-size:.78rem;text-transform:uppercase;letter-spacing:.08em}
+.auth-or::before,.auth-or::after{content:"";flex:1;height:1px;background:var(--line)}
+.auth-google{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:.92rem;font-weight:600}
+.auth-google:hover{border-color:var(--c);background:color-mix(in srgb,var(--c) 6%,var(--card))}

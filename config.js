@@ -7,5 +7,5 @@
 window.TASK_MATRIX_CONFIG = {
   supabaseUrl: "https://hctxzsxiifrrupkflfrv.supabase.co",
   supabaseAnonKey: "sb_publishable_-HPSQg_opGEB6FBd6SzBMA_YIGx48DN",
-  googleClientId: ""
+  googleClientId: "178445483652-dekb6mi04bo04gomfelqqcmcfb13hj4q.apps.googleusercontent.com"
 };

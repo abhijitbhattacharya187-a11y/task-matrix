@@ -40,7 +40,7 @@ function currentSettingsPayload(){
   return {
     theme:theme,palette:palette,clockFmt:clockFmt,sec:sec,
     chart:{type:chType,range:chRange},
-    rset:rset,gcalCfg:gcalCfg,focusCur:fC,
+    rset:rset,gcalCfg:gcalCfg,taskGcalIds:taskGcalIds,focusCur:fC,
     lastRolloverDay:lastRolloverDay,bank:bank
   };
 }
@@ -58,6 +58,7 @@ function writeLocalCacheOnly(){
   try{localStorage.setItem(storeKey(BKEY),JSON.stringify(bank));}catch(e){}
   try{localStorage.setItem(storeKey(BDKEY),JSON.stringify(bankDays));}catch(e){}
   try{localStorage.setItem(storeKey(BDQKEY),JSON.stringify(bankDayQ));}catch(e){}
+  try{localStorage.setItem(storeKey(TGK),JSON.stringify(taskGcalIds));}catch(e){}
 }
 function saveLocal(){writeLocalCacheOnly();syncCloudCore();}
 function save(){
@@ -66,7 +67,9 @@ function save(){
   lastScoreDay=tk;
   stamp();var sc=totalScore();
   if(lastScore!==null&&sc>lastScore)toast("+"+(sc-lastScore)+" pts \u2b50");
-  lastScore=sc;saveLocal();
+  lastScore=sc;
+  if(typeof gcalSyncTasksDiff==="function")gcalSyncTasksDiff(false);
+  saveLocal();
 }
 function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;}
 function qOf(id){return Q.filter(function(x){return x.id===id;})[0];}
@@ -1174,10 +1177,12 @@ function metaBlock(it,save,again){
   w.appendChild(el("div","dl-m","Created "+fmtDT(cr)+(it.ts&&it.ts>cr+1000?" \u00b7 Last edited "+fmtDT(it.ts):"")));
   return w;}
 function goProject(id){try{if(openD)closeDay();}catch(e){}sec="projects";sv(SK,sec);showSec();setTimeout(function(){var n=document.querySelector('[data-pid="'+id+'"]');if(n){n.scrollIntoView({block:"center",behavior:"smooth"});n.classList.add("flash");setTimeout(function(){n.classList.remove("flash");},1500);}},50);}
-var RSK="task-matrix-remset-v1",RDK="task-matrix-remdone-v1",GCKEY="task-matrix-gcal-v1",GCQKEY="task-matrix-gcal-queue-v1";
+var GCKEY="task-matrix-gcal-v1",GCQKEY="task-matrix-gcal-queue-v1",TGK="task-matrix-task-gcal-v1";
+var RSK="task-matrix-remset-v1",RDK="task-matrix-remdone-v1";
 var rset={lead:1,evLead:30,notif:false},rdone={},notified={};
 var gcalCfg={autoSync:true,reminderMin:15,lastSync:0,wasConnected:false,connectedEmail:""};
-var gcalQueue=[],gcalToken="",gcalExp=0,gcalLoading=false,gcalBusy=false,gcalNeedsReauth=false,gcalFlushing=false,gcalRetryTimer=null;
+var gcalQueue=[],taskGcalIds={},gcalTaskSigs={},gcalToken="",gcalExp=0,gcalLoading=false,gcalBusy=false,gcalNeedsReauth=false,gcalFlushing=false,gcalRetryTimer=null;
+var pendingGoogleOAuthToken=null,taskDiffBusy=false;
 function normRset(r){
   var o={lead:1,evLead:30,notif:false};
   if(r&&typeof r==="object"){
@@ -1200,8 +1205,20 @@ function normGcal(c){
 }
 function normGcalQueue(q){
   if(!Array.isArray(q))return [];
-  return q.filter(function(x){return x&&(x.op==="upsert"||x.op==="delete")&&x.eventId;}).map(function(x){
-    return {op:x.op,eventId:String(x.eventId),gcalId:typeof x.gcalId==="string"?x.gcalId:"",tries:typeof x.tries==="number"?x.tries:0,nextRetry:typeof x.nextRetry==="number"?x.nextRetry:0,lastErr:typeof x.lastErr==="string"?x.lastErr:"",ts:x.ts||Date.now()};
+  return q.filter(function(x){
+    return x&&(x.op==="upsert"||x.op==="delete")&&(x.eventId||x.taskId);
+  }).map(function(x){
+    var isTask=x.kind==="task";
+    return {
+      id:x.id||"",kind:isTask?"task":"event",op:x.op,
+      eventId:String(x.eventId||(isTask?("task:"+x.taskId):"")),
+      taskId:String(x.taskId||""),
+      gcalId:typeof x.gcalId==="string"?x.gcalId:"",
+      tries:typeof x.tries==="number"?x.tries:0,
+      nextRetry:typeof x.nextRetry==="number"?x.nextRetry:0,
+      lastErr:typeof x.lastErr==="string"?x.lastErr:"",
+      ts:x.ts||Date.now()
+    };
   });
 }
 function gcalEffectiveClientId(){
@@ -1347,14 +1364,124 @@ function gcalEnqueueDelete(ev){
   sv(GCQKEY,gcalQueue);updateSyncIndicator();
   if(gcalConnected()&&gcalCfg.autoSync&&navigator.onLine!==false)gcalFlushQueue(false);
 }
-function gcalFindRemoteByTaskId(taskId){
-  var q="taskMatrixId="+taskId;
+function gcalFindRemoteByTaskId(taskId,propKey){
+  var q=(propKey||"taskMatrixId")+"="+taskId;
   return gcalApi("GET","/calendars/primary/events?maxResults=1&privateExtendedProperty="+encodeURIComponent(q)).then(function(d){
     var items=(d&&Array.isArray(d.items))?d.items:[];
     return items.filter(function(it){return it&&it.status!=="cancelled"&&it.id;})[0]||null;
   });
 }
+function gcalTaskSig(t){
+  var ss=t.subs||[],dn=ss.filter(function(s){return s.done;}).length;
+  return JSON.stringify([t.text||"",t.q||"imp-long",t.due||"",!!t.done,ss.length,dn]);
+}
+function gcalTaskResource(t){
+  var q=qOf(t.q)||Q[0],ss=t.subs||[],dn=ss.filter(function(s){return s.done;}).length;
+  var desc="Matrix Category: "+q.t+" ("+q.s+")";
+  if(ss.length)desc+="\nSubtasks: "+dn+"/"+ss.length+" completed";
+  return {
+    summary:(t.done?"\u2713 ":"")+(t.text||"Task"),
+    description:desc,
+    start:{date:t.due},
+    end:{date:addDays(t.due,1)},
+    reminders:{useDefault:false,overrides:[{method:"popup",minutes:gcalCfg.reminderMin||15}]},
+    extendedProperties:{private:{taskMatrixTaskId:String(t.id)}}
+  };
+}
+function addTaskToCalendar(task,quiet){
+  if(!task||!task.id||!task.due)return Promise.resolve();
+  if(!gcalShouldQueue())return Promise.resolve();
+  gcalQueue=gcalQueue.filter(function(x){return !(x.kind==="task"&&x.taskId===task.id);});
+  gcalQueue.push({kind:"task",op:"upsert",taskId:task.id,eventId:"task:"+task.id,gcalId:taskGcalIds[task.id]||"",tries:0,nextRetry:0,lastErr:"",ts:Date.now()});
+  sv(GCQKEY,gcalQueue);updateSyncIndicator();
+  if(gcalConnected()&&gcalCfg.autoSync&&navigator.onLine!==false)return gcalFlushQueue(!!quiet);
+  return Promise.resolve();
+}
+function gcalEnqueueDeleteTask(taskId,gid){
+  if(!taskId)return;
+  gcalQueue=gcalQueue.filter(function(x){return !(x.kind==="task"&&x.op==="upsert"&&x.taskId===taskId);});
+  if(gid&&gcalShouldQueue()){
+    gcalQueue=gcalQueue.filter(function(x){return !(x.kind==="task"&&x.op==="delete"&&x.gcalId===gid);});
+    gcalQueue.push({kind:"task",op:"delete",taskId:taskId,eventId:"task:"+taskId,gcalId:gid,tries:0,nextRetry:0,lastErr:"",ts:Date.now()});
+  }
+  delete taskGcalIds[taskId];
+  sv(GCQKEY,gcalQueue);updateSyncIndicator();
+}
+function gcalSeedTaskSigs(){
+  gcalTaskSigs={};
+  (tasks||[]).forEach(function(t){if(t&&t.id)gcalTaskSigs[t.id]=gcalTaskSig(t);});
+}
+function gcalSyncTasksDiff(forceAll){
+  if(taskDiffBusy)return;
+  taskDiffBusy=true;
+  try{
+    var curMap={},changed=false;
+    (tasks||[]).forEach(function(t){
+      if(!t||!t.id)return;
+      var sig=gcalTaskSig(t);
+      curMap[t.id]=sig;
+      if(!gcalShouldQueue())return;
+      var prevSig=gcalTaskSigs[t.id];
+      var isQueued=gcalQueue.some(function(q){return q.kind==="task"&&q.taskId===t.id&&q.op==="upsert";});
+      if(t.due){
+        if(prevSig!==sig||(forceAll&&!taskGcalIds[t.id]&&!t.done&&!isQueued)){
+          gcalQueue=gcalQueue.filter(function(x){return !(x.kind==="task"&&x.taskId===t.id);});
+          gcalQueue.push({kind:"task",op:"upsert",taskId:t.id,eventId:"task:"+t.id,gcalId:taskGcalIds[t.id]||"",tries:0,nextRetry:0,lastErr:"",ts:Date.now()});
+          changed=true;
+        }
+      }else if(prevSig!==sig&&taskGcalIds[t.id]){
+        gcalEnqueueDeleteTask(t.id,taskGcalIds[t.id]);
+        changed=true;
+      }
+    });
+    if(gcalShouldQueue()){
+      Object.keys(gcalTaskSigs).forEach(function(oldId){
+        if(!curMap[oldId]&&taskGcalIds[oldId]){
+          gcalEnqueueDeleteTask(oldId,taskGcalIds[oldId]);
+          changed=true;
+        }
+      });
+    }
+    gcalTaskSigs=curMap;
+    if(changed){
+      sv(GCQKEY,gcalQueue);updateSyncIndicator();
+      if(!forceAll&&gcalConnected()&&gcalCfg.autoSync&&navigator.onLine!==false)gcalFlushQueue(false);
+    }
+  }finally{
+    taskDiffBusy=false;
+  }
+}
 function gcalProcessItem(item){
+  if(item.kind==="task"){
+    if(item.op==="delete"){
+      if(!item.gcalId)return Promise.resolve();
+      return gcalApi("DELETE","/calendars/primary/events/"+encodeURIComponent(item.gcalId)).catch(function(e){
+        if(e&&(e.status===404||e.status===410))return null;
+        throw e;
+      });
+    }
+    var tkItem=tasks.filter(function(x){return x.id===item.taskId;})[0];
+    if(!tkItem||!tkItem.due)return Promise.resolve();
+    var tBody=gcalTaskResource(tkItem),existingGid=taskGcalIds[tkItem.id]||item.gcalId||"";
+    var runTask=function(){
+      if(existingGid){
+        return gcalApi("PATCH","/calendars/primary/events/"+encodeURIComponent(existingGid),tBody).catch(function(e){
+          if(e&&(e.status===404||e.status===410)){delete taskGcalIds[tkItem.id];return gcalApi("POST","/calendars/primary/events",tBody);}
+          throw e;
+        });
+      }
+      return gcalFindRemoteByTaskId(tkItem.id,"taskMatrixTaskId").then(function(existing){
+        if(existing&&existing.id){
+          taskGcalIds[tkItem.id]=existing.id;
+          return gcalApi("PATCH","/calendars/primary/events/"+encodeURIComponent(existing.id),tBody);
+        }
+        return gcalApi("POST","/calendars/primary/events",tBody);
+      });
+    };
+    return runTask().then(function(d){
+      if(d&&d.id)taskGcalIds[tkItem.id]=d.id;
+    });
+  }
   if(item.op==="delete"){
     if(!item.gcalId)return Promise.resolve();
     return gcalApi("DELETE","/calendars/primary/events/"+encodeURIComponent(item.gcalId)).catch(function(e){
@@ -1440,11 +1567,12 @@ function gcalSyncAll(quiet){
   if(sec==="settings")renderSettings();
   if(sec==="calendar")renderCal();
   events.forEach(function(ev){
-    if(ev.date&&!ev.gcalId&&!gcalQueue.some(function(q){return q.eventId===ev.id&&q.op==="upsert";})){
+    if(ev.date&&!ev.gcalId&&!gcalQueue.some(function(q){return q.kind!=="task"&&q.eventId===ev.id&&q.op==="upsert";})){
       ev.syncState="pending";ev.syncErr="";
-      gcalQueue.push({op:"upsert",eventId:ev.id,gcalId:"",tries:0,nextRetry:0,lastErr:"",ts:Date.now()});
+      gcalQueue.push({kind:"event",op:"upsert",eventId:ev.id,gcalId:"",tries:0,nextRetry:0,lastErr:"",ts:Date.now()});
     }
   });
+  gcalSyncTasksDiff(true);
   sv(GCQKEY,gcalQueue);
   var minIso=new Date(todayKey()+"T00:00:00").toISOString();
   return gcalFlushQueue(true).then(function(){
@@ -1455,7 +1583,13 @@ function gcalSyncAll(quiet){
     var items=(data&&Array.isArray(data.items))?data.items:[];
     items.forEach(function(it){
       if(!it||it.status==="cancelled"||!it.id)return;
-      var tmId=(it.extendedProperties&&it.extendedProperties.private&&it.extendedProperties.private.taskMatrixId)||"";
+      var priv=(it.extendedProperties&&it.extendedProperties.private)||{};
+      var tmTaskId=priv.taskMatrixTaskId||"";
+      if(tmTaskId){
+        if(tasks.some(function(t){return t.id===tmTaskId;}))taskGcalIds[tmTaskId]=it.id;
+        return;
+      }
+      var tmId=priv.taskMatrixId||"";
       var pendingDel=gcalQueue.some(function(q){return q.op==="delete"&&(q.gcalId===it.id||(tmId&&q.eventId===tmId));});
       if(pendingDel)return;
       var st=gcalParseRemoteDate(it.start),en=gcalParseRemoteDate(it.end);
@@ -1488,7 +1622,18 @@ function gcalSyncAll(quiet){
 }
 function gcalConnect(silent){
   var cid=gcalEffectiveClientId();
-  if(!cid){if(!silent)toast("Google Calendar is not configured by the app owner yet");return;}
+  if(!cid){
+    if(!silent&&window.TaskMatrixDB&&TaskMatrixDB.isConfigured()){
+      gcalLoading=true;updateSyncIndicator();if(sec==="settings")renderSettings();if(sec==="calendar")renderCal();
+      TaskMatrixDB.signInWithGoogle({prompt:"consent"}).catch(function(e){
+        gcalLoading=false;toast((e&&e.message)||"Could not start Google Calendar sign-in");
+        updateSyncIndicator();if(sec==="settings")renderSettings();if(sec==="calendar")renderCal();
+      });
+      return;
+    }
+    if(!silent)toast("Google Calendar is not configured by the app owner yet");
+    return;
+  }
   if(location.protocol==="file:"){if(!silent)toast("Open the deployed web URL (or http://localhost) to connect Google Calendar");return;}
   gcalLoading=true;updateSyncIndicator();if(sec==="settings")renderSettings();if(sec==="calendar")renderCal();
   gcalLoadGis().then(function(){
@@ -1541,7 +1686,7 @@ function gcalOnAppOpen(){
 function gcalDisconnect(){
   var tk=gcalToken;gcalClearToken();gcalStopRetry();
   gcalCfg.wasConnected=false;gcalCfg.connectedEmail="";gcalNeedsReauth=false;
-  gcalQueue=[];sv(GCKEY,gcalCfg);sv(GCQKEY,gcalQueue);
+  gcalQueue=[];taskGcalIds={};gcalSeedTaskSigs();sv(GCKEY,gcalCfg);sv(GCQKEY,gcalQueue);
   events.forEach(function(ev){if(!ev.gcalId)ev.syncState="local";ev.syncErr="";});
   saveLocal();
   try{if(tk&&window.google&&google.accounts&&google.accounts.oauth2)google.accounts.oauth2.revoke(tk);}catch(e){}
@@ -1551,7 +1696,7 @@ function gcalDisconnect(){
 function gcalSettings(){
   var r=el("div","set-r");
   r.appendChild(el("h3","","Google Calendar"));
-  r.appendChild(el("p","","Connect your Google account once to automatically sync scheduled events and receive reminders."));
+  r.appendChild(el("p","","Connect your Google account once to automatically sync scheduled tasks and events and receive reminders."));
   var ar=el("div","acct-row");
   if(gcalConnected()){
     var ai=el("div","acct-info");
@@ -1570,12 +1715,13 @@ function gcalSettings(){
   }else{
     var ai2=el("div","acct-info");
     ai2.appendChild(el("span","user-av","G"));
+    var canOAuth=!!(gcalEffectiveClientId()||(window.TaskMatrixDB&&TaskMatrixDB.isConfigured()));
     var am2=el("div","user-meta");
     am2.appendChild(el("strong","",gcalCfg.wasConnected?"Reconnect Google Calendar":"Not connected"));
-    am2.appendChild(el("small","",gcalEffectiveClientId()?(location.protocol==="file:"?"Available when hosted over HTTPS or localhost":"Sign in with Google to sync your events"):"Waiting for app owner Google OAuth setup"));
+    am2.appendChild(el("small","",canOAuth?(location.protocol==="file:"?"Available when hosted over HTTPS or localhost":"Sign in with Google to sync your tasks & events"):"Waiting for app owner Google OAuth setup"));
     ai2.appendChild(am2);ar.appendChild(ai2);
     var cb=el("button","acct-btn",gcalLoading?"Connecting\u2026":(gcalCfg.wasConnected?"Reconnect Google Calendar":"Connect Google Calendar"));
-    cb.type="button";cb.disabled=gcalLoading||!gcalEffectiveClientId()||location.protocol==="file:";
+    cb.type="button";cb.disabled=gcalLoading||!canOAuth||location.protocol==="file:";
     cb.addEventListener("click",function(){gcalConnect(false);});
     ar.appendChild(cb);
   }
@@ -1933,8 +2079,34 @@ function resetUserState(){
   rset={lead:1,evLead:30,notif:false};rdone={};notified={};pwOpen=false;clockFmt="12";
   suggestions=[];sugDismissed={};lastRolloverDay="";sugFilter="all";sugEditing={};boxSugOpen={};
   gcalCfg={autoSync:true,reminderMin:15,lastSync:0,wasConnected:false,connectedEmail:""};
-  gcalQueue=[];gcalToken="";gcalExp=0;gcalLoading=false;gcalBusy=false;gcalNeedsReauth=false;gcalFlushing=false;
+  gcalQueue=[];taskGcalIds={};gcalTaskSigs={};gcalToken="";gcalExp=0;gcalLoading=false;gcalBusy=false;gcalNeedsReauth=false;gcalFlushing=false;
   fd={};fS=[];fC=null;fUI={sel:"",nt:"",nq:"",len:25,cust:"",rev:false,auto:"",r:{q:0,p:50,d:-1,n:"",done:false}};
+}
+function captureSupabaseGoogleToken(session,user){
+  if(!session||!session.provider_token)return false;
+  var email=(user&&user.email)||(session.user&&session.user.email)||"";
+  pendingGoogleOAuthToken={token:session.provider_token,email:email};
+  if(currentUser&&(!email||normEmail(currentUser.email)===normEmail(email))){
+    if(applyPendingGoogleToken()){
+      sv(GCKEY,gcalCfg);
+      updateSyncIndicator();
+      gcalSyncAll(true);
+    }
+  }
+  return true;
+}
+function applyPendingGoogleToken(){
+  if(!pendingGoogleOAuthToken||!currentUser)return false;
+  var tok=pendingGoogleOAuthToken;
+  if(tok.email&&normEmail(tok.email)!==normEmail(currentUser.email))return false;
+  gcalToken=tok.token;
+  gcalExp=Date.now()+3300000;
+  gcalNeedsReauth=false;
+  gcalCfg.wasConnected=true;
+  if(tok.email&&!gcalCfg.connectedEmail)gcalCfg.connectedEmail=tok.email;
+  pendingGoogleOAuthToken=null;
+  gcalSaveSessionToken();
+  return true;
 }
 function cacheStateToLocal(){
   if(!currentUser)return;
@@ -1982,7 +2154,10 @@ function loadLocalCacheData(){
   rdone=ld(RDK,{});
   gcalCfg=normGcal(ld(GCKEY,null));
   gcalQueue=normGcalQueue(ld(GCQKEY,[]));
+  var tgk=ld(TGK,{});taskGcalIds=(tgk&&typeof tgk==="object"&&!Array.isArray(tgk))?tgk:{};
   gcalLoadSessionToken();
+  applyPendingGoogleToken();
+  gcalSeedTaskSigs();
   fd=ld(FK,{});if(!Array.isArray(fd.sessions))fd.sessions=[];
   fS=fd.sessions;fC=(fd.cur&&typeof fd.cur==="object")?fd.cur:null;
   suggestions=normSugList(ld(SGK,[]));
@@ -2017,7 +2192,10 @@ function applyCloudBundle(data){
   rdone=(data.rdone&&typeof data.rdone==="object")?data.rdone:{};
   gcalCfg=normGcal(st.gcalCfg||null);
   gcalQueue=normGcalQueue(data.gcalQueue||[]);
+  taskGcalIds=(st.taskGcalIds&&typeof st.taskGcalIds==="object"&&!Array.isArray(st.taskGcalIds))?st.taskGcalIds:{};
   gcalLoadSessionToken();
+  var gotOAuthTok=applyPendingGoogleToken();
+  gcalSeedTaskSigs();
   fS=Array.isArray(data.focusSessions)?data.focusSessions:[];
   fC=(st.focusCur&&typeof st.focusCur==="object")?st.focusCur:null;
   fd={sessions:fS,cur:fC};
@@ -2025,6 +2203,7 @@ function applyCloudBundle(data){
   lastRolloverDay=typeof st.lastRolloverDay==="string"?st.lastRolloverDay:"";
   cloudHydrating=false;
   cacheStateToLocal();
+  if(gotOAuthTok&&window.TaskMatrixDB&&TaskMatrixDB.isConfigured())TaskMatrixDB.syncSettings(currentUser.id,currentSettingsPayload());
   rolloverIncompleteTasks();
 }
 function changePassword(newPw,confPw){
@@ -2086,7 +2265,7 @@ function updateOtpUi(){
   }
 }
 function hideAllAuthForms(){
-  ["auth-form","otp-form","reset-form","newpw-form"].forEach(function(id){var n=document.getElementById(id);if(n)n.hidden=true;});
+  ["auth-form","auth-oauth","otp-form","reset-form","newpw-form"].forEach(function(id){var n=document.getElementById(id);if(n)n.hidden=true;});
 }
 function startVerificationFlow(opts){
   stopOtpTimer();
@@ -2108,6 +2287,7 @@ function exitOtpFlow(){
   ["otp-form","reset-form","newpw-form"].forEach(function(id){var n=document.getElementById(id);if(n)n.hidden=true;});
   document.getElementById("auth-tabs").hidden=false;
   document.getElementById("auth-form").hidden=false;
+  var oa=document.getElementById("auth-oauth");if(oa)oa.hidden=false;
   newHumanChallenge();
 }
 function showResetForm(){
@@ -2136,6 +2316,7 @@ function setAuthMode(mode){
   hideAllAuthForms();
   document.getElementById("auth-tabs").hidden=false;
   document.getElementById("auth-form").hidden=false;
+  var oa=document.getElementById("auth-oauth");if(oa)oa.hidden=false;
   authMode=mode==="signup"?"signup":"signin";
   var si=authMode==="signin";
   document.getElementById("tab-signin").classList.toggle("on",si);
@@ -2239,6 +2420,20 @@ function logoutUser(){
 }
 document.getElementById("tab-signin").addEventListener("click",function(){setAuthMode("signin");});
 document.getElementById("tab-signup").addEventListener("click",function(){setAuthMode("signup");});
+var ago=document.getElementById("auth-google");
+if(ago)ago.addEventListener("click",function(){
+  var err=document.getElementById("auth-err");if(err){err.hidden=true;err.textContent="";}
+  if(!window.TaskMatrixDB||!TaskMatrixDB.isConfigured()){
+    showAuthErr("Supabase credentials are missing. Configure SUPABASE_URL and SUPABASE_ANON_KEY in config.js.");
+    return;
+  }
+  var rememberEl=document.getElementById("auth-remember");
+  ago.disabled=true;
+  TaskMatrixDB.signInWithGoogle({remember:rememberEl?rememberEl.checked:true}).catch(function(ex){
+    ago.disabled=false;
+    showAuthErr((ex&&ex.message)||"Could not start Google sign-in.");
+  });
+});
 var afg=document.getElementById("auth-forgot");if(afg)afg.addEventListener("click",showResetForm);
 var rbk=document.getElementById("reset-back");if(rbk)rbk.addEventListener("click",function(){setAuthMode("signin");});
 document.getElementById("human-ref").addEventListener("click",function(){newHumanChallenge();document.getElementById("human-ans").focus();});
@@ -2403,12 +2598,14 @@ setInterval(function(){if(!currentUser)return;if(lastScoreDay&&lastScoreDay!==to
     return;
   }
   TaskMatrixDB.onAuthStateChange(function(event,session,user){
+    captureSupabaseGoogleToken(session,user);
     if(event==="PASSWORD_RECOVERY"){showRecoveryNewPwForm();return;}
     if(event==="SIGNED_OUT"){if(currentUser)resetUiToSignedOut("");return;}
-    if(event==="SIGNED_IN"&&user&&!currentUser&&!enteringApp){enterApp(user);return;}
+    if((event==="SIGNED_IN"||event==="INITIAL_SESSION")&&user&&!currentUser&&!enteringApp){enterApp(user);return;}
     if(event==="TOKEN_REFRESHED"&&user&&currentUser){TaskMatrixDB.flushOutbox(user.id);}
   });
   TaskMatrixDB.getSession().then(function(res){
+    if(res&&res.session)captureSupabaseGoogleToken(res.session,res.user);
     if(res&&res.user){
       enterApp(res.user);
     }else{

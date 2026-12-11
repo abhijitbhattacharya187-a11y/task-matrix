@@ -364,6 +364,33 @@
       });
     }
 
+    function signInWithGoogle(opts) {
+      opts = opts || {};
+      if (!client) return Promise.reject(new Error("Supabase is not configured."));
+      setRememberMe(opts.remember !== false);
+      var redirectUrl = "";
+      try {
+        if (root.location && /^https?:/.test(root.location.protocol)) {
+          redirectUrl = root.location.origin + root.location.pathname;
+        }
+      } catch (e) {}
+      var oauthOpts = {
+        scopes: opts.scopes || "https://www.googleapis.com/auth/calendar.events",
+        queryParams: {
+          access_type: "offline",
+          prompt: opts.prompt || "select_account consent"
+        }
+      };
+      if (redirectUrl) oauthOpts.redirectTo = redirectUrl;
+      return client.auth.signInWithOAuth({
+        provider: "google",
+        options: oauthOpts
+      }).then(function (res) {
+        if (res && res.error) throw res.error;
+        return res ? res.data : {};
+      });
+    }
+
     function verifyEmailOtp(opts) {
       if (!client) return Promise.reject(new Error("Supabase is not configured."));
       return client.auth.verifyOtp({
@@ -841,8 +868,10 @@
           var pl = gr.payload || {};
           var item = {
             id: gr.id,
+            kind: pl.kind === "task" ? "task" : "event",
             op: gr.operation === "delete" ? "delete" : "upsert",
             eventId: gr.event_id || pl.eventId || "",
+            taskId: pl.taskId || "",
             gcalId: gr.gcal_event_id || pl.gcalId || "",
             tries: gr.attempts || 0,
             nextRetry: pl.nextRetry || 0,
@@ -865,6 +894,7 @@
             chart: extra.chart || { type: "bar", range: 7 },
             rset: extra.rset || { lead: 1, evLead: 30, notif: false },
             gcalCfg: extra.gcalCfg || { autoSync: us.gcal_auto_sync !== false, reminderMin: 15, lastSync: 0, wasConnected: false, connectedEmail: "" },
+            taskGcalIds: (extra.taskGcalIds && typeof extra.taskGcalIds === "object") ? extra.taskGcalIds : {},
             focusCur: extra.focusCur || null,
             lastRolloverDay: us.last_rollover_day || "",
             bank: bank
@@ -1181,15 +1211,24 @@
     function syncGcalQueue(uid, gcalQueue) {
       if (!uid) return Promise.resolve();
       var rows = (gcalQueue || []).map(function (item) {
-        var qid = ensureUuid(item.id || (item.op + ":" + item.eventId), "gq:" + uid);
+        var isTask = item.kind === "task";
+        var targetRef = isTask ? ("task:" + item.taskId) : item.eventId;
+        var qid = ensureUuid(item.id || (item.op + ":" + targetRef), "gq:" + uid);
         item.id = qid;
         return {
           id: qid,
           user_id: uid,
-          event_id: isUuid(item.eventId) ? item.eventId : null,
+          event_id: (!isTask && isUuid(item.eventId)) ? item.eventId : null,
           gcal_event_id: item.gcalId || null,
           operation: item.op === "delete" ? "delete" : "update",
-          payload: { eventId: item.eventId, gcalId: item.gcalId, nextRetry: item.nextRetry || 0, ts: item.ts || Date.now() },
+          payload: {
+            kind: isTask ? "task" : "event",
+            taskId: item.taskId || "",
+            eventId: item.eventId || "",
+            gcalId: item.gcalId || "",
+            nextRetry: item.nextRetry || 0,
+            ts: item.ts || Date.now()
+          },
           attempts: item.tries || 0,
           last_error: item.lastErr || null
         };
@@ -1212,6 +1251,7 @@
           chart: settings.chart || { type: "bar", range: 7 },
           rset: settings.rset || { lead: 1, evLead: 30, notif: false },
           gcalCfg: settings.gcalCfg || { autoSync: true, reminderMin: 15, lastSync: 0, wasConnected: false, connectedEmail: "" },
+          taskGcalIds: settings.taskGcalIds || {},
           focusCur: settings.focusCur || null,
           bank: settings.bank || { "imp-long": 0, "imp-short": 0, "low-long": 0, "low-short": 0 }
         }
@@ -1258,6 +1298,7 @@
       getPendingCount: function (uid) { return readOutbox(uid).length; },
       signUp: signUp,
       signIn: signIn,
+      signInWithGoogle: signInWithGoogle,
       verifyEmailOtp: verifyEmailOtp,
       resendVerification: resendVerification,
       resetPassword: resetPassword,
