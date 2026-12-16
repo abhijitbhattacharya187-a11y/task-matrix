@@ -600,3 +600,45 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 @media (prefers-reduced-motion:reduce){
   .box,button{transition:none}
 }
+
+/* AI Copilot Bar & Status Banner */
+.copilot{margin-bottom:16px;display:flex;flex-direction:column;gap:8px}
+.copilot-form{display:flex;align-items:center;gap:10px;padding:7px 8px 7px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 2px rgba(17,24,39,.025);transition:border-color .15s ease,box-shadow .15s ease}
+.copilot-form:focus-within{border-color:color-mix(in srgb,var(--c) 60%,var(--line));box-shadow:var(--sh1)}
+.copilot-ico{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:var(--c);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.copilot-in{flex:1;min-width:0;border:0;background:transparent;padding:7px 4px;font-size:.92rem;color:var(--text)}
+.copilot-in:focus,.copilot-in:focus-visible{outline:none}
+.copilot-in::placeholder{color:var(--mute)}
+.copilot-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.copilot-chip{padding:6px 11px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--mute);font-size:.76rem;font-weight:600;white-space:nowrap}
+.copilot-chip:hover:not(:disabled){color:var(--text);border-color:color-mix(in srgb,var(--c) 40%,var(--line));background:var(--card)}
+.copilot-go{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:7px 14px;border-radius:8px;border:0;background:var(--text);color:var(--bg);font-size:.82rem;font-weight:600;white-space:nowrap}
+.copilot-go:hover:not(:disabled){opacity:.9;border-color:transparent}
+.copilot-go:disabled,.copilot-chip:disabled{opacity:.6;cursor:not-allowed}
+.copilot-spin{width:13px;height:13px;border-radius:50%;border:2px solid color-mix(in srgb,var(--bg) 32%,transparent);border-top-color:var(--bg);animation:copspin .7s linear infinite;flex:0 0 auto}
+.copilot-spin[hidden]{display:none}
+@keyframes copspin{to{transform:rotate(360deg)}}
+.copilot-banner{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:11px 14px;border-radius:10px;border:1px solid color-mix(in srgb,var(--c) 35%,var(--line));border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) 7%,var(--card));font-size:.86rem;line-height:1.45;color:var(--text)}
+.copilot-banner[hidden]{display:none}
+.copilot-banner.is-loading{border-color:var(--line);border-left-color:var(--b);background:var(--card);color:var(--mute)}
+.copilot-banner.is-err{border-color:color-mix(in srgb,var(--d) 40%,var(--line));border-left-color:var(--d);background:color-mix(in srgb,var(--d) 8%,var(--card));color:var(--d)}
+.copilot-banner-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.copilot-banner-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.copilot-tag{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--c) 14%,var(--card));color:var(--c);border:1px solid color-mix(in srgb,var(--c) 30%,var(--line))}
+.copilot-banner.is-err .copilot-tag{background:color-mix(in srgb,var(--d) 14%,var(--card));color:var(--d);border-color:color-mix(in srgb,var(--d) 30%,var(--line))}
+.copilot-reply{margin:0;color:var(--text);overflow-wrap:anywhere}
+.copilot-banner.is-err .copilot-reply{color:var(--d)}
+.copilot-picks{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.copilot-pick{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid color-mix(in srgb,var(--k,var(--c)) 35%,var(--line));background:var(--card);color:var(--text);font-size:.76rem;font-weight:600;text-align:left}
+.copilot-pick::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--k,var(--c));flex:0 0 auto}
+.copilot-pick:hover{border-color:var(--k,var(--c));background:color-mix(in srgb,var(--k,var(--c)) 8%,var(--card))}
+.copilot-close{border:0;background:transparent;color:var(--mute);font-size:1.15rem;line-height:1;padding:0 4px;border-radius:6px;flex:0 0 auto}
+.copilot-close:hover{color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent)}
+@media (max-width:600px){
+  .copilot-form{flex-wrap:wrap;padding:10px 12px;gap:8px}
+  .copilot-in{flex:1 1 calc(100% - 28px);font-size:16px}
+  .copilot-actions{width:100%;justify-content:flex-end}
+}
+@media (prefers-reduced-motion:reduce){
+  .copilot-spin{animation:none}
+}

@@ -2391,6 +2391,7 @@ function resetUiToSignedOut(notice){
   stopOtpTimer();pendingOtp=null;
   gcalClearToken(prevUid);
   currentUser=null;setMenu(false);
+  if(typeof resetCopilotUi==="function")resetCopilotUi();
   try{if(location.hash)history.replaceState(null,"",location.pathname+location.search);}catch(e){}
   resetUserState();
   ["rem","dash-sug","g","score","prog","chart","cal","myday","suggestions","focus","settings","notes","projects","full","day"].forEach(function(id){var n=document.getElementById(id);if(n)n.innerHTML="";});
@@ -2575,6 +2576,168 @@ document.getElementById("auth-form").addEventListener("submit",function(e){
   });
 });
 document.getElementById("clr").addEventListener("click",function(){if(!currentUser)return;bankDone(tasks.filter(function(t){return t.done;}));tasks=tasks.filter(function(t){return !t.done;});save();render();});
+var copilotBusy=false;
+function setCopilotLoading(loading){
+  copilotBusy=!!loading;
+  var inp=document.getElementById("copilot-in"),go=document.getElementById("copilot-go"),rev=document.getElementById("copilot-review-btn"),sp=document.getElementById("copilot-spin"),lbl=document.getElementById("copilot-go-lbl");
+  if(inp)inp.disabled=copilotBusy;
+  if(go)go.disabled=copilotBusy;
+  if(rev)rev.disabled=copilotBusy;
+  if(sp)sp.hidden=!copilotBusy;
+  if(lbl)lbl.textContent=copilotBusy?"Thinking\u2026":"Ask Copilot";
+  if(copilotBusy){
+    showCopilotBanner({kind:"loading",tag:"Copilot",reply:"Analyzing your request\u2026"});
+  }
+}
+function clearCopilotBanner(){
+  var b=document.getElementById("copilot-banner"),body=document.getElementById("copilot-banner-body");
+  if(body)body.innerHTML="";
+  if(b){b.hidden=true;b.classList.remove("is-loading","is-err");}
+}
+function resetCopilotUi(){
+  copilotBusy=false;
+  var inp=document.getElementById("copilot-in"),go=document.getElementById("copilot-go"),rev=document.getElementById("copilot-review-btn"),sp=document.getElementById("copilot-spin"),lbl=document.getElementById("copilot-go-lbl");
+  if(inp){inp.value="";inp.disabled=false;}
+  if(go)go.disabled=false;
+  if(rev)rev.disabled=false;
+  if(sp)sp.hidden=true;
+  if(lbl)lbl.textContent="Ask Copilot";
+  clearCopilotBanner();
+}
+function showCopilotBanner(opts){
+  var b=document.getElementById("copilot-banner"),body=document.getElementById("copilot-banner-body"),cl=document.getElementById("copilot-close");
+  if(!b||!body)return;
+  body.innerHTML="";
+  b.classList.remove("is-loading","is-err");
+  if(opts.kind==="loading")b.classList.add("is-loading");
+  else if(opts.kind==="error")b.classList.add("is-err");
+  if(cl)cl.hidden=opts.kind==="loading";
+  var hd=el("div","copilot-banner-head");
+  hd.appendChild(el("span","copilot-tag",opts.tag||"Copilot"));
+  if(opts.meta)hd.appendChild(el("small","",opts.meta));
+  body.appendChild(hd);
+  body.appendChild(el("p","copilot-reply",opts.reply||""));
+  if(Array.isArray(opts.picks)&&opts.picks.length){
+    var pk=el("div","copilot-picks");
+    opts.picks.forEach(function(item){
+      var q=qOf(item.q)||Q[0];
+      var btn=el("button","copilot-pick",item.label);
+      btn.type="button";
+      btn.style.setProperty("--k","var("+q.c+")");
+      btn.addEventListener("click",function(){openBox(q.id);});
+      pk.appendChild(btn);
+    });
+    body.appendChild(pk);
+  }
+  b.hidden=false;
+}
+function callCopilotEndpoint(token,payload){
+  return fetch("/api/copilot",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
+    body:JSON.stringify(payload)
+  }).then(function(res){
+    return res.text().then(function(txt){
+      var data=null;
+      try{data=txt?JSON.parse(txt):null;}catch(e){}
+      if(res.status===404||res.status===405){
+        var nf=new Error("Copilot endpoint (/api/copilot) was not found. Run locally with Wrangler (`npx wrangler pages dev`) or deploy on Cloudflare Pages.");
+        nf.status=res.status;throw nf;
+      }
+      if(!res.ok){
+        var err=new Error((data&&data.error)||("Copilot request failed ("+res.status+")"));
+        err.status=res.status;throw err;
+      }
+      if(!data||typeof data!=="object"){throw new Error("Invalid response from Copilot.");}
+      return data;
+    });
+  });
+}
+function runCopilot(rawPrompt){
+  if(copilotBusy)return;
+  var inp=document.getElementById("copilot-in");
+  var prompt=String(rawPrompt!==undefined?rawPrompt:(inp?inp.value:"")).trim();
+  if(!prompt){if(inp)inp.focus();return;}
+  if(!currentUser){showCopilotBanner({kind:"error",tag:"Auth required",reply:"Please sign in to use AI Copilot."});return;}
+  if(!window.TaskMatrixDB||!TaskMatrixDB.isConfigured()){
+    showCopilotBanner({kind:"error",tag:"Not configured",reply:"Supabase authentication must be configured to use AI Copilot."});
+    return;
+  }
+  setCopilotLoading(true);
+  var tz="UTC";
+  try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";}catch(e){}
+  var incompleteTasks=tasks.filter(function(t){return t&&!t.done;}).map(function(t){
+    var ss=t.subs||[];
+    return {id:t.id,text:t.text,q:t.q,due:t.due||"",subsTotal:ss.length,subsDone:ss.filter(function(s){return s.done;}).length};
+  });
+  var payload={prompt:prompt,today:todayKey(),timezone:tz,incompleteTasks:incompleteTasks};
+  TaskMatrixDB.getSession().then(function(sessRes){
+    var token=sessRes&&sessRes.session&&sessRes.session.access_token;
+    if(!token){
+      if(sessRes&&sessRes.expired){
+        resetUiToSignedOut("Your session expired. Please sign in again.");
+        return null;
+      }
+      throw new Error("Could not retrieve an active Supabase session token. Please sign in again.");
+    }
+    return callCopilotEndpoint(token,payload).catch(function(err){
+      var client=TaskMatrixDB.getClient&&TaskMatrixDB.getClient();
+      if(err&&err.status===401&&client&&client.auth&&typeof client.auth.refreshSession==="function"){
+        return client.auth.refreshSession().then(function(ref){
+          var fresh=ref&&ref.data&&ref.data.session&&ref.data.session.access_token;
+          if(!fresh)throw err;
+          return callCopilotEndpoint(fresh,payload);
+        });
+      }
+      throw err;
+    });
+  }).then(function(data){
+    setCopilotLoading(false);
+    if(!data)return;
+    var tk=todayKey(),added=[],picks=[];
+    if(data.action!=="board_review"&&Array.isArray(data.tasks)&&data.tasks.length){
+      data.tasks.forEach(function(item){
+        var text=String((item&&item.text)||"").trim().slice(0,120);
+        if(!text)return;
+        var qid=qOf(item.q)?item.q:"imp-short";
+        var due=(typeof item.due_date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(item.due_date))?item.due_date:"";
+        var nt={id:rid(),text:text,q:qid,done:false,ts:Date.now(),day:(due&&due>tk)?due:tk,subs:[],due:due};
+        tasks.push(nt);
+        added.push(nt);
+      });
+      if(added.length){
+        save();
+        render();
+        toast("Added "+added.length+" task"+(added.length===1?"":"s"));
+        added.forEach(function(nt){
+          var q=qOf(nt.q)||Q[0];
+          picks.push({q:q.id,label:q.t+": "+nt.text+(nt.due?" ("+fmtDay(nt.due)+")":"")});
+        });
+      }
+    }else if(data.action==="board_review"&&Array.isArray(data.priority_task_ids)){
+      data.priority_task_ids.forEach(function(pid){
+        var match=tasks.filter(function(t){return t&&t.id===pid;})[0];
+        if(match){
+          var q=qOf(match.q)||Q[0];
+          picks.push({q:q.id,label:q.t+": "+match.text+(match.due?" ("+fmtDay(match.due)+")":"")});
+        }
+      });
+    }
+    if(inp&&rawPrompt===undefined)inp.value="";
+    var tag=data.action==="board_review"?"Board review":(data.action==="task_breakdown"?"Task breakdown":"Brain dump");
+    var meta=added.length?("+"+added.length+" task"+(added.length===1?"":"s")+" saved"):"";
+    showCopilotBanner({kind:"success",tag:tag,meta:meta,reply:data.reply,picks:picks});
+  }).catch(function(err){
+    setCopilotLoading(false);
+    showCopilotBanner({kind:"error",tag:"Copilot error",reply:(err&&err.message)||"Could not reach AI Copilot."});
+  });
+}
+var copForm=document.getElementById("copilot-form");
+if(copForm)copForm.addEventListener("submit",function(e){e.preventDefault();runCopilot();});
+var copRevBtn=document.getElementById("copilot-review-btn");
+if(copRevBtn)copRevBtn.addEventListener("click",function(){runCopilot("Review my incomplete tasks and recommend which 2 tasks I should prioritize today.");});
+var copClose=document.getElementById("copilot-close");
+if(copClose)copClose.addEventListener("click",clearCopilotBanner);
 window.addEventListener("hashchange",function(){if(!currentUser)return;openQ=fromHash();setDayFromHash();render();});
 window.addEventListener("online",function(){
   if(!currentUser)return;

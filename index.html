@@ -180,6 +180,23 @@
   <div id="rem" class="rem"></div><section data-sec="dashboard">
   <h1>Task Matrix</h1>
   <p class="sub">Sort tasks by urgency and importance. Tap a box to add tasks and subtasks, then tick them off.<span id="sync"></span></p>
+  <div class="copilot" id="copilot" role="region" aria-label="AI Copilot">
+    <form class="copilot-form" id="copilot-form">
+      <svg class="copilot-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.4L18.2 9l-4.4 1.6L12 15l-1.8-4.4L5.8 9l4.4-1.6z"/><path d="M19 15l.8 1.9L21.7 17.7l-1.9.8L19 20.4l-.8-1.9-1.9-.8 1.9-.8z"/></svg>
+      <input class="copilot-in" id="copilot-in" type="text" maxlength="2000" placeholder="Brain dump tasks, break down a goal, or ask what to prioritize today…" aria-label="Ask AI Copilot" autocomplete="off">
+      <div class="copilot-actions">
+        <button class="copilot-chip" id="copilot-review-btn" type="button" title="Review incomplete tasks and recommend top 2 for today">Prioritize today</button>
+        <button class="copilot-go" id="copilot-go" type="submit">
+          <span class="copilot-spin" id="copilot-spin" aria-hidden="true" hidden></span>
+          <span id="copilot-go-lbl">Ask Copilot</span>
+        </button>
+      </div>
+    </form>
+    <div class="copilot-banner" id="copilot-banner" role="status" aria-live="polite" hidden>
+      <div class="copilot-banner-body" id="copilot-banner-body"></div>
+      <button class="copilot-close" id="copilot-close" type="button" aria-label="Dismiss Copilot reply">&times;</button>
+    </div>
+  </div>
   <div id="dash-sug"></div>
   <div class="score" id="score"></div>
   <div class="grid" id="g"></div>
