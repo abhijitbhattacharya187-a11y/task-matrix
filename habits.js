@@ -1,0 +1,473 @@
+(function (root) {
+  "use strict";
+
+  var state = {
+    client: null,
+    userId: "",
+    habits: [],
+    logs: [],
+    onPushToQ2: null,
+    onToast: null,
+    loading: false,
+    pending: Object.create(null)
+  };
+
+  function getLocalDateString(date) {
+    var value = date || new Date();
+    return value.getFullYear() + "-" +
+      String(value.getMonth() + 1).padStart(2, "0") + "-" +
+      String(value.getDate()).padStart(2, "0");
+  }
+
+  function addDays(dateString, amount) {
+    var parts = dateString.split("-").map(Number);
+    var date = new Date(parts[0], parts[1] - 1, parts[2], 12);
+    date.setDate(date.getDate() + amount);
+    return getLocalDateString(date);
+  }
+
+  function isWeekday(dateString) {
+    var parts = dateString.split("-").map(Number);
+    var weekday = new Date(parts[0], parts[1] - 1, parts[2], 12).getDay();
+    return weekday > 0 && weekday < 6;
+  }
+
+  function currentStreak(habit, today, logs) {
+    var dates = Object.create(null);
+    (logs || state.logs).forEach(function (log) {
+      if (log.habit_id === habit.id) dates[log.completed_date] = true;
+    });
+    var frequency = habit.frequency === "weekdays" ? "weekdays" : "daily";
+    var date = today || getLocalDateString();
+    if (!dates[date]) date = addDays(date, -1);
+    while (frequency === "weekdays" && !isWeekday(date)) date = addDays(date, -1);
+    var streak = 0;
+    while (dates[date]) {
+      streak++;
+      date = addDays(date, -1);
+      while (frequency === "weekdays" && !isWeekday(date)) date = addDays(date, -1);
+    }
+    return streak;
+  }
+
+  function dueToday(habit, today) {
+    var date = today || getLocalDateString();
+    return (habit.frequency !== "weekdays" || isWeekday(date));
+  }
+
+  function toast(message) {
+    if (typeof state.onToast === "function") state.onToast(message);
+  }
+
+  function errorMessage(error) {
+    return error && error.message ? error.message : "Unknown Supabase error";
+  }
+
+  function pillContainer() {
+    return document.getElementById("habits-pills");
+  }
+
+  function setLogsForHabit(habitId, date, completed) {
+    state.logs = state.logs.filter(function (log) {
+      return !(log.habit_id === habitId && log.completed_date === date);
+    });
+    if (completed) state.logs.push({ habit_id: habitId, user_id: state.userId, completed_date: date });
+  }
+
+  function toggleHabit(habit, completed) {
+    var date = getLocalDateString();
+    var key = habit.id + "|" + date;
+    if (state.pending[key]) return;
+    var previous = state.logs.some(function (log) {
+      return log.habit_id === habit.id && log.completed_date === date;
+    });
+    if (previous === completed) return;
+    var uid = state.userId;
+    state.pending[key] = true;
+    setLogsForHabit(habit.id, date, completed);
+    render();
+
+    var request = completed
+      ? state.client.from("habit_logs").upsert({
+        habit_id: habit.id,
+        user_id: state.userId,
+        completed_date: date
+      }, { onConflict: "habit_id,completed_date" })
+      : state.client.from("habit_logs").delete()
+        .eq("user_id", state.userId)
+        .eq("habit_id", habit.id)
+        .eq("completed_date", date);
+
+    Promise.resolve(request).then(function (result) {
+      if (result && result.error) throw result.error;
+      if (state.userId !== uid) return;
+      delete state.pending[key];
+      render();
+    }).catch(function (error) {
+      if (state.userId !== uid) return;
+      delete state.pending[key];
+      setLogsForHabit(habit.id, date, previous);
+      render();
+      toast("Could not save habit check-in: " + errorMessage(error));
+    });
+  }
+
+  function renderStrip() {
+    var box = pillContainer();
+    if (!box) return;
+    box.innerHTML = "";
+    var today = getLocalDateString();
+    var habits = state.habits.filter(function (habit) {
+      return !habit.archived && dueToday(habit, today);
+    });
+    if (state.loading) {
+      box.appendChild(node("span", "habits-empty", "Loading habits…"));
+      return;
+    }
+    if (!habits.length) {
+      box.appendChild(node("span", "habits-empty", "No habits due today. Add one in the full habits view."));
+      return;
+    }
+    habits.forEach(function (habit) {
+      var isDone = state.logs.some(function (log) {
+        return log.habit_id === habit.id && log.completed_date === today;
+      });
+      var pill = node("label", "habit-pill" + (isDone ? " is-done" : ""));
+      pill.style.setProperty("--habit-color", safeColor(habit.category_color));
+      var checkbox = node("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = isDone;
+      checkbox.disabled = !!state.pending[habit.id + "|" + today];
+      checkbox.setAttribute("aria-label", "Mark " + habit.title + (isDone ? " incomplete" : " complete"));
+      checkbox.addEventListener("change", function () {
+        toggleHabit(habit, checkbox.checked);
+      });
+      pill.appendChild(checkbox);
+      pill.appendChild(node("span", "", habit.title));
+      box.appendChild(pill);
+    });
+  }
+
+  function node(tag, className, text) {
+    var element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined) element.textContent = text;
+    return element;
+  }
+
+  function safeColor(value) {
+    return /^#[0-9a-f]{6}$/i.test(value || "") ? value : "#3b82f6";
+  }
+
+  function load() {
+    if (!state.client || !state.userId) return Promise.resolve();
+    var uid = state.userId;
+    state.loading = true;
+    renderStrip();
+    var today = getLocalDateString();
+    var startDate = addDays(today, -89);
+    return Promise.all([
+      state.client.from("habits").select("id,user_id,title,frequency,category_color,archived,created_at")
+        .eq("user_id", uid).order("created_at", { ascending: true }),
+      state.client.from("habit_logs").select("habit_id,user_id,completed_date")
+        .eq("user_id", uid).gte("completed_date", startDate)
+        .order("completed_date", { ascending: false })
+    ]).then(function (results) {
+      if (state.userId !== uid) return;
+      results.forEach(function (result) {
+        if (result.error) throw result.error;
+      });
+      state.habits = results[0].data || [];
+      state.logs = results[1].data || [];
+      state.loading = false;
+      render();
+    }).catch(function (error) {
+      if (state.userId !== uid) return;
+      state.loading = false;
+      renderStrip();
+      toast("Could not load habits. Run supabase-habits.sql and reload: " + errorMessage(error));
+    });
+  }
+
+  function openView() {
+    var modal = document.getElementById("habits-full");
+    if (!modal) return;
+    modal.hidden = false;
+    renderView();
+    document.body.style.overflow = "hidden";
+  }
+
+  function closeView() {
+    var modal = document.getElementById("habits-full");
+    if (!modal) return;
+    modal.hidden = true;
+    modal.innerHTML = "";
+    document.body.style.overflow = "";
+  }
+
+  function addFormField(form, labelText, input) {
+    var label = node("label", "habit-form-field");
+    label.appendChild(node("span", "", labelText));
+    label.appendChild(input);
+    form.appendChild(label);
+  }
+
+  function showHabitForm(habit) {
+    var modal = document.getElementById("habits-full");
+    var form = node("form", "habit-form");
+    form.appendChild(node("h3", "", habit ? "Edit habit" : "Create a habit"));
+
+    var title = node("input");
+    title.type = "text";
+    title.maxLength = 100;
+    title.required = true;
+    title.value = habit ? habit.title : "";
+    title.placeholder = "e.g. Read for 10 minutes";
+    addFormField(form, "Habit name", title);
+
+    var frequency = node("select");
+    [["daily", "Every day"], ["weekdays", "Weekdays"]].forEach(function (option) {
+      var item = node("option", "", option[1]);
+      item.value = option[0];
+      item.selected = (habit ? habit.frequency : "daily") === option[0];
+      frequency.appendChild(item);
+    });
+    addFormField(form, "Schedule", frequency);
+
+    var color = node("input");
+    color.type = "color";
+    color.value = safeColor(habit && habit.category_color);
+    addFormField(form, "Color", color);
+
+    var actions = node("div", "habit-form-actions");
+    var save = node("button", "habit-primary", habit ? "Save changes" : "Create habit");
+    save.type = "submit";
+    var cancel = node("button", "habit-secondary", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", renderView);
+    actions.appendChild(save);
+    actions.appendChild(cancel);
+    form.appendChild(actions);
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (!title.value.trim()) return;
+      save.disabled = true;
+      var uid = state.userId;
+      var values = {
+        title: title.value.trim(),
+        frequency: frequency.value,
+        category_color: color.value
+      };
+      var request = habit
+        ? state.client.from("habits").update(values).eq("id", habit.id).eq("user_id", state.userId).select().single()
+        : state.client.from("habits").insert(Object.assign({ user_id: state.userId, archived: false }, values)).select().single();
+      Promise.resolve(request).then(function (result) {
+        if (state.userId !== uid) return;
+        if (result.error) throw result.error;
+        var savedHabit = result.data;
+        var index = state.habits.findIndex(function (item) { return item.id === savedHabit.id; });
+        if (index >= 0) state.habits[index] = savedHabit;
+        else state.habits.push(savedHabit);
+        render();
+        toast(habit ? "Habit updated" : "Habit created");
+      }).catch(function (error) {
+        if (state.userId !== uid) return;
+        save.disabled = false;
+        toast("Could not save habit: " + errorMessage(error));
+      });
+    });
+
+    modal.replaceChildren(modalHeader(), form);
+    modal.hidden = false;
+    document.body.style.overflow = "hidden";
+    title.focus();
+  }
+
+  function modalHeader() {
+    var head = node("div", "habits-modal-head");
+    var back = node("button", "back", "← Back");
+    back.type = "button";
+    back.addEventListener("click", closeView);
+    head.appendChild(back);
+    return head;
+  }
+
+  function archiveHabit(habit, archived) {
+    var uid = state.userId;
+    state.client.from("habits").update({ archived: archived })
+      .eq("id", habit.id).eq("user_id", uid).select().single()
+      .then(function (result) {
+        if (state.userId !== uid) return;
+        if (result.error) throw result.error;
+        var index = state.habits.findIndex(function (item) { return item.id === habit.id; });
+        if (index >= 0) state.habits[index] = result.data;
+        render();
+        toast(archived ? "Habit archived" : "Habit restored");
+      }).catch(function (error) {
+        if (state.userId !== uid) return;
+        toast("Could not update habit: " + errorMessage(error));
+      });
+  }
+
+  function renderView() {
+    var modal = document.getElementById("habits-full");
+    if (!modal) return;
+    modal.innerHTML = "";
+    modal.appendChild(modalHeader());
+    var title = node("h2", "", "Full Habits View");
+    title.id = "habits-modal-title";
+    modal.appendChild(title);
+    modal.appendChild(node("p", "habits-view-sub", "Track the last 30 days and see your current streak."));
+
+    var top = node("div", "habits-view-actions");
+    var create = node("button", "habit-primary", "+ Create habit");
+    create.type = "button";
+    create.addEventListener("click", function () { showHabitForm(null); });
+    var refresh = node("button", "habit-secondary", "Refresh");
+    refresh.type = "button";
+    refresh.addEventListener("click", load);
+    top.appendChild(create);
+    top.appendChild(refresh);
+    modal.appendChild(top);
+
+    var habits = state.habits.slice().sort(function (a, b) {
+      return Number(a.archived) - Number(b.archived) || a.title.localeCompare(b.title);
+    });
+    var list = node("div", "habits-list");
+    if (!habits.length) list.appendChild(node("p", "habits-empty", "No habits yet. Create one to get started."));
+    habits.forEach(function (habit) {
+      list.appendChild(renderHabitCard(habit));
+    });
+    modal.appendChild(list);
+  }
+
+  function renderHabitCard(habit) {
+    var card = node("article", "habit-card" + (habit.archived ? " is-archived" : ""));
+    card.style.setProperty("--habit-color", safeColor(habit.category_color));
+    var head = node("div", "habit-card-head");
+    var info = node("div", "habit-card-info");
+    info.appendChild(node("h3", "", habit.title));
+    info.appendChild(node("span", "habit-meta", habit.frequency === "weekdays" ? "Weekdays" : "Every day"));
+    head.appendChild(info);
+    var streak = currentStreak(habit);
+    head.appendChild(node("span", "habit-streak", streak >= 90 ? "🔥 90+ day streak" : "🔥 " + streak + " day" + (streak === 1 ? "" : "s")));
+    card.appendChild(head);
+
+    var grid = node("div", "habit-history");
+    grid.setAttribute("role", "img");
+    grid.setAttribute("aria-label", "Completion history for " + habit.title + " over the last 30 days");
+    var today = getLocalDateString();
+    for (var offset = 29; offset >= 0; offset--) {
+      var date = addDays(today, -offset);
+      var complete = state.logs.some(function (log) {
+        return log.habit_id === habit.id && log.completed_date === date;
+      });
+      var cell = node("span", "habit-history-day" + (complete ? " is-complete" : ""));
+      cell.title = date + (complete ? " · completed" : " · not completed");
+      cell.setAttribute("aria-hidden", "true");
+      grid.appendChild(cell);
+    }
+    card.appendChild(grid);
+
+    var actions = node("div", "habit-card-actions");
+    if (!habit.archived && dueToday(habit, today)) {
+      var checked = state.logs.some(function (log) {
+        return log.habit_id === habit.id && log.completed_date === today;
+      });
+      var pending = !!state.pending[habit.id + "|" + today];
+      var check = node("button", "habit-secondary", checked ? "Completed today" : "Mark today done");
+      check.type = "button";
+      check.disabled = checked || pending;
+      check.addEventListener("click", function () {
+        toggleHabit(habit, true);
+      });
+      actions.appendChild(check);
+    }
+    if (!habit.archived && typeof state.onPushToQ2 === "function") {
+      var push = node("button", "habit-secondary", "↗ Push to Q2");
+      push.type = "button";
+      push.setAttribute("aria-label", "Add " + habit.title + " to quadrant 2 for today");
+      push.addEventListener("click", function () { state.onPushToQ2(habit); });
+      actions.appendChild(push);
+    }
+    var edit = node("button", "habit-secondary", "Edit");
+    edit.type = "button";
+    edit.addEventListener("click", function () { showHabitForm(habit); });
+    actions.appendChild(edit);
+    var archive = node("button", "habit-secondary", habit.archived ? "Restore" : "Archive");
+    archive.type = "button";
+    archive.addEventListener("click", function () { archiveHabit(habit, !habit.archived); });
+    actions.appendChild(archive);
+    card.appendChild(actions);
+    return card;
+  }
+
+  function render() {
+    renderStrip();
+    var modal = document.getElementById("habits-full");
+    if (modal && !modal.hidden) renderView();
+  }
+
+  function init(options) {
+    var opts = options || {};
+    if (!root.TaskMatrixDB || !root.TaskMatrixDB.getClient()) {
+      toast("Habits need an authenticated Supabase session.");
+      return Promise.resolve();
+    }
+    var userId = opts.user && opts.user.id ? opts.user.id : "";
+    if (state.userId !== userId) {
+      state.habits = [];
+      state.logs = [];
+      state.pending = Object.create(null);
+    }
+    state.client = root.TaskMatrixDB.getClient();
+    state.userId = userId;
+    state.onPushToQ2 = opts.onPushToQ2 || null;
+    state.onToast = opts.onToast || null;
+    var open = document.getElementById("habits-open");
+    if (open && !open.dataset.bound) {
+      open.dataset.bound = "true";
+      open.addEventListener("click", openView);
+    }
+    var collapse = document.getElementById("habits-collapse");
+    if (collapse && !collapse.dataset.bound) {
+      collapse.dataset.bound = "true";
+      collapse.addEventListener("click", function () {
+        var strip = document.getElementById("habits-strip");
+        var expanded = collapse.getAttribute("aria-expanded") !== "false";
+        collapse.setAttribute("aria-expanded", expanded ? "false" : "true");
+        collapse.setAttribute("aria-label", expanded ? "Expand Today's Habits" : "Collapse Today's Habits");
+        collapse.textContent = expanded ? "⌄" : "⌃";
+        strip.classList.toggle("is-collapsed", expanded);
+      });
+    }
+    return load();
+  }
+
+  function reset() {
+    state.client = null;
+    state.userId = "";
+    state.habits = [];
+    state.logs = [];
+    state.pending = Object.create(null);
+    state.onPushToQ2 = null;
+    state.loading = false;
+    var modal = document.getElementById("habits-full");
+    if (modal) {
+      modal.hidden = true;
+      modal.innerHTML = "";
+    }
+    var pills = pillContainer();
+    if (pills) pills.innerHTML = "";
+  }
+
+  var api = {
+    init: init,
+    reset: reset,
+    getLocalDateString: getLocalDateString,
+    currentStreak: currentStreak
+  };
+  root.TaskMatrixHabits = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);

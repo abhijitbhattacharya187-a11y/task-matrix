@@ -2348,6 +2348,14 @@ function showAppShell(user){
   openQ=fromHash();setDayFromHash();
   syncClockButtons();renderClock();
   showSec();renderReminders();render();
+  if(window.TaskMatrixHabits)TaskMatrixHabits.init({
+    user:user,
+    onToast:toast,
+    onPushToQ2:function(habit){
+      tasks.push({id:rid(),text:habit.title,q:"imp-short",done:false,ts:Date.now(),day:todayKey(),due:todayKey(),subs:[]});
+      save();render();toast("Added to Schedule it");
+    }
+  });
   updateSyncIndicator();
   gcalOnAppOpen();
 }
@@ -2391,6 +2399,7 @@ function resetUiToSignedOut(notice){
   stopOtpTimer();pendingOtp=null;
   gcalClearToken(prevUid);
   currentUser=null;setMenu(false);
+  if(window.TaskMatrixHabits)TaskMatrixHabits.reset();
   if(typeof resetCopilotUi==="function")resetCopilotUi();
   try{if(location.hash)history.replaceState(null,"",location.pathname+location.search);}catch(e){}
   resetUserState();

@@ -198,6 +198,21 @@
     </div>
   </div>
   <div id="dash-sug"></div>
+  <section class="habits-strip" id="habits-strip" aria-labelledby="habits-title">
+    <div class="habits-strip-head">
+      <div>
+        <h2 id="habits-title">Today's Habits</h2>
+        <p>Small steps, done consistently.</p>
+      </div>
+      <div class="habits-strip-actions">
+        <button class="habits-collapse" id="habits-collapse" type="button" aria-label="Collapse Today's Habits" aria-expanded="true">⌃</button>
+        <button class="habits-open" id="habits-open" type="button">Full habits view</button>
+      </div>
+    </div>
+    <div class="habits-pills" id="habits-pills" aria-live="polite">
+      <span class="habits-empty">Loading habits…</span>
+    </div>
+  </section>
   <div class="score" id="score"></div>
   <div class="grid" id="g"></div>
   <div class="foot"><span id="cnt"></span><button id="clr" type="button">Clear completed</button></div>
@@ -216,9 +231,11 @@
 <div class="scrim" id="scrim"></div>
 <div class="full" id="full" hidden></div>
 <div class="full" id="day" hidden></div>
+<div class="full habits-full" id="habits-full" role="dialog" aria-modal="true" aria-labelledby="habits-modal-title" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="db.js"></script>
+<script src="habits.js"></script>
 <script src="script.js"></script>
 </body>
 </html>

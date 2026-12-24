@@ -642,3 +642,59 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 @media (prefers-reduced-motion:reduce){
   .copilot-spin{animation:none}
 }
+.habits-strip{margin:16px 0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--sh1)}
+.habits-strip-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.habits-strip-head h2{margin:0;font:700 1rem/1.3 var(--display);letter-spacing:-.02em}
+.habits-strip-head p{margin:2px 0 0;color:var(--mute);font-size:.78rem}
+.habits-strip-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.habits-collapse{width:34px;height:34px;padding:0;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--mute);font-weight:700;cursor:pointer}
+.habits-collapse:hover{color:var(--text);border-color:var(--c)}
+.habits-strip.is-collapsed .habits-pills{display:none}
+.habits-strip.is-collapsed .habits-strip-head p{display:none}
+.habits-open,.habit-secondary{padding:7px 11px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);font-size:.78rem;font-weight:600;cursor:pointer}
+.habits-open:hover,.habit-secondary:hover:not(:disabled){border-color:var(--c);color:var(--c)}
+.habits-pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.habits-empty{color:var(--mute);font-size:.82rem}
+.habit-pill{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:7px 12px;border:1px solid color-mix(in srgb,var(--habit-color) 35%,var(--line));border-radius:999px;background:color-mix(in srgb,var(--habit-color) 7%,var(--card));font-size:.82rem;cursor:pointer}
+.habit-pill span{overflow-wrap:anywhere}
+.habit-pill input{width:17px;height:17px;margin:0;padding:0;accent-color:var(--habit-color);flex:0 0 auto}
+.habit-pill.is-done span{color:var(--mute);text-decoration:line-through}
+.habit-pill input:disabled{cursor:wait}
+.habits-full{--k:var(--c);z-index:25;overflow:hidden}
+.habits-full h2{color:var(--text)}
+.habits-modal-head{display:flex;align-items:center;justify-content:space-between;flex:0 0 auto}
+.habits-view-sub{margin:4px 0 12px;color:var(--mute);font-size:.86rem}
+.habits-view-actions,.habit-form-actions,.habit-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.habits-view-actions{margin-bottom:14px}
+.habit-primary,.habit-secondary{cursor:pointer}
+.habit-primary{padding:8px 13px;border:1px solid var(--text);border-radius:9px;background:var(--text);color:var(--bg);font-size:.8rem;font-weight:700}
+.habit-primary:hover{opacity:.86}
+.habit-secondary:disabled{opacity:.6;cursor:default}
+.habits-list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:1px 3px 14px}
+.habit-card{padding:14px;border:1px solid color-mix(in srgb,var(--habit-color) 28%,var(--line));border-left:3px solid var(--habit-color);border-radius:12px;background:var(--card)}
+.habit-card.is-archived{opacity:.72}
+.habit-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.habit-card-info h3{margin:0;font-size:.95rem;overflow-wrap:anywhere}
+.habit-meta{display:block;color:var(--mute);font-size:.75rem}
+.habit-streak{flex:0 0 auto;color:var(--mute);font-size:.76rem;font-weight:600}
+.habit-history{display:grid;grid-template-columns:repeat(30,minmax(8px,1fr));gap:4px;margin:12px 0}
+.habit-history-day{aspect-ratio:1;border:1px solid var(--line);border-radius:3px;background:var(--bg)}
+.habit-history-day.is-complete{border-color:var(--habit-color);background:var(--habit-color)}
+.habit-card-actions{justify-content:flex-end}
+.habit-form{max-width:520px;width:100%;margin:12px auto;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:var(--sh1)}
+.habit-form h3{margin:0 0 14px;font-size:1.05rem}
+.habit-form-field{display:flex;flex-direction:column;gap:5px;margin:10px 0;color:var(--mute);font-size:.8rem;font-weight:600}
+.habit-form-field input:not([type=color]),.habit-form-field select{width:100%;min-width:0;font-size:16px;color:var(--text)}
+.habit-form-field input[type=color]{width:54px;height:38px;padding:3px;cursor:pointer}
+.habit-form-actions{margin-top:16px}
+.habits-full .back{border-radius:9px}
+@media (max-width:600px){
+  .habits-strip{padding:12px}
+  .habits-strip-head{align-items:center}
+  .habits-open{padding:6px 9px;white-space:nowrap}
+  .habits-full{padding-top:calc(env(safe-area-inset-top,0px) + 12px)}
+  .habit-history{gap:2px;grid-template-columns:repeat(30,minmax(6px,1fr))}
+  .habit-card{padding:11px}
+  .habit-card-actions{justify-content:flex-start}
+  .habit-form{padding:14px}
+}
