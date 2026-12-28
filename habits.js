@@ -59,8 +59,14 @@
     if (typeof state.onToast === "function") state.onToast(message);
   }
 
-  function errorMessage(error) {
-    return error && error.message ? error.message : "Unknown Supabase error";
+  function friendlyHabitError(error, fallback) {
+    if (root.TaskMatrixDB && typeof root.TaskMatrixDB.friendlyError === "function") {
+      return root.TaskMatrixDB.friendlyError(error, fallback);
+    }
+    if (error && error.message && typeof console !== "undefined" && console.warn) {
+      console.warn("[TaskMatrixHabits]", error.message);
+    }
+    return fallback || "Something went wrong. Please try again.";
   }
 
   function pillContainer() {
@@ -84,6 +90,10 @@
     if (previous === completed) return;
     var uid = state.userId;
     state.pending[key] = true;
+    if (completed) {
+      state.justDoneKey = key;
+      setTimeout(function () { if (state.justDoneKey === key) state.justDoneKey = ""; }, 650);
+    }
     setLogsForHabit(habit.id, date, completed);
     render();
 
@@ -108,7 +118,7 @@
       delete state.pending[key];
       setLogsForHabit(habit.id, date, previous);
       render();
-      toast("Could not save habit check-in: " + errorMessage(error));
+      toast(friendlyHabitError(error, "Could not save habit check-in. Please try again."));
     });
   }
 
@@ -125,14 +135,23 @@
       return;
     }
     if (!habits.length) {
-      box.appendChild(node("span", "habits-empty", "No habits due today. Add one in the full habits view."));
+      var empWrap = node("div", "habits-empty-row");
+      empWrap.appendChild(node("span", "habits-empty", "No habits due today yet."));
+      var addBtn = node("button", "habits-empty-btn", "Add a habit");
+      addBtn.type = "button";
+      addBtn.addEventListener("click", function () {
+        openView();
+        showHabitForm(null);
+      });
+      empWrap.appendChild(addBtn);
+      box.appendChild(empWrap);
       return;
     }
     habits.forEach(function (habit) {
       var isDone = state.logs.some(function (log) {
         return log.habit_id === habit.id && log.completed_date === today;
       });
-      var pill = node("label", "habit-pill" + (isDone ? " is-done" : ""));
+      var pill = node("label", "habit-pill" + (isDone ? " is-done" : "") + (state.justDoneKey === habit.id + "|" + today ? " just-done" : ""));
       pill.style.setProperty("--habit-color", safeColor(habit.category_color));
       var checkbox = node("input");
       checkbox.type = "checkbox";
@@ -144,6 +163,8 @@
       });
       pill.appendChild(checkbox);
       pill.appendChild(node("span", "", habit.title));
+      var streakCount = currentStreak(habit);
+      if (streakCount > 0) pill.appendChild(node("em", "habit-pill-streak", streakCount + "d"));
       box.appendChild(pill);
     });
   }
@@ -185,7 +206,7 @@
       if (state.userId !== uid) return;
       state.loading = false;
       renderStrip();
-      toast("Could not load habits. Run supabase-habits.sql and reload: " + errorMessage(error));
+      toast(friendlyHabitError(error, "Habits are temporarily unavailable. Please try again later."));
     });
   }
 
@@ -274,7 +295,7 @@
       }).catch(function (error) {
         if (state.userId !== uid) return;
         save.disabled = false;
-        toast("Could not save habit: " + errorMessage(error));
+        toast(friendlyHabitError(error, "Could not save habit. Please try again."));
       });
     });
 
@@ -306,7 +327,7 @@
         toast(archived ? "Habit archived" : "Habit restored");
       }).catch(function (error) {
         if (state.userId !== uid) return;
-        toast("Could not update habit: " + errorMessage(error));
+        toast(friendlyHabitError(error, "Could not update habit. Please try again."));
       });
   }
 
@@ -335,7 +356,15 @@
       return Number(a.archived) - Number(b.archived) || a.title.localeCompare(b.title);
     });
     var list = node("div", "habits-list");
-    if (!habits.length) list.appendChild(node("p", "habits-empty", "No habits yet. Create one to get started."));
+    if (!habits.length) {
+      var emptyCard = node("div", "empty-state");
+      emptyCard.appendChild(node("p", "", "No habits yet. Start with one small daily routine."));
+      var emptyBtn = node("button", "habit-primary", "+ Create habit");
+      emptyBtn.type = "button";
+      emptyBtn.addEventListener("click", function () { showHabitForm(null); });
+      emptyCard.appendChild(emptyBtn);
+      list.appendChild(emptyCard);
+    }
     habits.forEach(function (habit) {
       list.appendChild(renderHabitCard(habit));
     });

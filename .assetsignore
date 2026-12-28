@@ -1,0 +1,15 @@
+# Exclude server code, config, git metadata, dependencies, and SQL files from static assets
+worker.js
+wrangler.jsonc
+functions
+functions/**
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+.git
+.git/**
+node_modules
+node_modules/**
+*.sql
+.assetsignore

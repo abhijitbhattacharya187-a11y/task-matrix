@@ -138,6 +138,9 @@
     var retryAttempt = 0;
     var flushing = false;
     var debounceTimers = {};
+    var missingTables = {};
+    var hasEventTypeCol = true;
+    var VALID_EV_TYPES = ["event", "class", "lab", "holiday"];
     var lastSyncedSnapshots = {
       tasks: {},
       subtasks: {},
@@ -282,6 +285,69 @@
       if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
       var msg = String(err.message || "").toLowerCase();
       return msg.indexOf("failed to fetch") >= 0 || msg.indexOf("network") >= 0 || msg.indexOf("timeout") >= 0 || msg.indexOf("load failed") >= 0 || err.status >= 500 || err.status === 0;
+    }
+
+    function isSchemaCacheError(err) {
+      if (!err) return false;
+      var code = String(err.code || "").toUpperCase();
+      var msg = String(err.message || "").toLowerCase();
+      return (
+        code === "PGRST205" ||
+        code === "42P01" ||
+        msg.indexOf("schema cache") >= 0 ||
+        msg.indexOf("could not find the table") >= 0 ||
+        (msg.indexOf("relation") >= 0 && msg.indexOf("does not exist") >= 0)
+      );
+    }
+
+    function isMissingColumnError(err, colName) {
+      if (!err) return false;
+      var code = String(err.code || "").toUpperCase();
+      var msg = String(err.message || "").toLowerCase();
+      var col = String(colName || "").toLowerCase();
+      var isColErr = code === "PGRST204" || code === "42703" || msg.indexOf("could not find the") >= 0 || (msg.indexOf("column") >= 0 && msg.indexOf("does not exist") >= 0);
+      return isColErr && (!col || msg.indexOf(col) >= 0);
+    }
+
+    function friendlyError(err, fallback) {
+      var fb = fallback || "Something went wrong. Please try again.";
+      if (!err) return fb;
+      var raw = String(err.message || err.error_description || "").trim();
+      var low = raw.toLowerCase();
+      var code = String(err.code || "").toUpperCase();
+      if (raw && typeof console !== "undefined" && console.warn) {
+        console.warn("[TaskMatrix]", code || err.status || "", raw);
+      }
+      if (isAuthError(err)) return "Your session expired. Please sign in again.";
+      if (isNetworkError(err)) return "You appear to be offline. Check your connection and try again.";
+      if (isSchemaCacheError(err) || code === "PGRST204" || code === "42703") {
+        return "Cloud sync is still finishing setup. Your changes are saved on this device.";
+      }
+      if (code === "42501" || low.indexOf("row-level security") >= 0 || low.indexOf("permission denied") >= 0) {
+        return "You don't have permission to access that item.";
+      }
+      if (low.indexOf("invalid login credentials") >= 0) {
+        return "Incorrect email or password. Please try again.";
+      }
+      if (low.indexOf("email not confirmed") >= 0) {
+        return "Please confirm your email address before signing in.";
+      }
+      if (code === "USER_ALREADY_EXISTS" || low.indexOf("already registered") >= 0 || low.indexOf("already exists") >= 0) {
+        return "An account with this email already exists. Sign in instead.";
+      }
+      if (low.indexOf("password should be at least") >= 0 || low.indexOf("password is too short") >= 0) {
+        return "Password must be at least 6 characters.";
+      }
+      if (low.indexOf("rate limit") >= 0 || err.status === 429) {
+        return "Too many attempts right now. Please wait a moment and try again.";
+      }
+      if (low.indexOf("postgres") >= 0 || low.indexOf("pgrst") >= 0 || low.indexOf("public.") >= 0 || low.indexOf("syntax error") >= 0 || low.indexOf("violates") >= 0 || low.indexOf("sql") >= 0 || low.indexOf("relation ") >= 0) {
+        return fb;
+      }
+      if (low.indexOf("duplicate key") >= 0 || code === "23505") {
+        return "That item already exists.";
+      }
+      return fb;
     }
 
     function getSession() {
@@ -443,6 +509,7 @@
     function signOut() {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       Object.keys(debounceTimers).forEach(function (k) { clearTimeout(debounceTimers[k]); delete debounceTimers[k]; });
+      missingTables = {};
       resetSnapshots();
       setSyncState({ status: "idle", pending: 0, error: "" });
       if (!client) return Promise.resolve();
@@ -653,6 +720,7 @@
     }
 
     function mapEventFromDb(row) {
+      var et = (row.event_type && VALID_EV_TYPES.indexOf(row.event_type) >= 0) ? row.event_type : "event";
       return {
         id: row.id,
         text: row.title || "",
@@ -660,6 +728,7 @@
         date: row.event_date || "",
         start: row.start_time || "",
         end: row.end_time || "",
+        type: et,
         ts: row.client_ts || (row.created_at ? new Date(row.created_at).getTime() : Date.now()),
         gcalId: row.gcal_event_id || "",
         syncState: row.sync_state || (row.gcal_event_id ? "synced" : "local"),
@@ -667,10 +736,10 @@
       };
     }
 
-    function mapEventToDb(uid, ev) {
+    function mapEventToDb(uid, ev, includeType) {
       var eid = ensureUuid(ev.id, "ev:" + uid);
       ev.id = eid;
-      return {
+      var row = {
         id: eid,
         user_id: uid,
         title: String(ev.text || ""),
@@ -684,6 +753,10 @@
         sync_err: String(ev.syncErr || ""),
         client_ts: ev.ts || Date.now()
       };
+      if (includeType !== false && hasEventTypeCol) {
+        row.event_type = (ev.type && VALID_EV_TYPES.indexOf(ev.type) >= 0) ? ev.type : "event";
+      }
+      return row;
     }
 
     function mapFocusFromDb(row) {
@@ -751,10 +824,22 @@
         ]);
       }).then(function (results) {
         var names = ["profiles", "user_settings", "tasks", "subtasks", "projects", "project_tasks", "notes", "calendar_events", "daily_score_ledger", "focus_sessions", "suggestion_dismissals", "reminder_states", "gcal_sync_queue"];
+        var optionalTables = { calendar_events: true, gcal_sync_queue: true, reminder_states: true, suggestion_dismissals: true };
+        var partialWarnings = [];
+        missingTables = {};
         for (var i = 0; i < results.length; i++) {
           if (results[i] && results[i].error) {
             var err = results[i].error;
             err.table = names[i];
+            if (optionalTables[names[i]] && isSchemaCacheError(err)) {
+              missingTables[names[i]] = true;
+              partialWarnings.push(names[i]);
+              if (typeof console !== "undefined" && console.warn) {
+                console.warn("[TaskMatrix] Optional table unavailable:", names[i], err.message || err.code);
+              }
+              results[i] = { data: [], error: null };
+              continue;
+            }
             throw err;
           }
         }
@@ -768,6 +853,9 @@
         var ptaskRows = results[5].data || [];
         var noteRows = results[6].data || [];
         var evRows = results[7].data || [];
+        if (evRows.length && !Object.prototype.hasOwnProperty.call(evRows[0], "event_type")) {
+          hasEventTypeCol = false;
+        }
         var scoreRows = results[8].data || [];
         var focusRows = results[9].data || [];
         var dismRows = results[10].data || [];
@@ -882,10 +970,16 @@
           return item;
         });
 
-        setSyncState({ status: readOutbox(uid).length ? "offline" : "saved", error: "", lastSyncedAt: Date.now() });
+        setSyncState({
+          status: readOutbox(uid).length ? "offline" : "saved",
+          error: partialWarnings.length ? "Calendar saved locally" : "",
+          calendarLocal: !!missingTables.calendar_events,
+          lastSyncedAt: Date.now()
+        });
 
         return {
           profile: profile,
+          partialWarnings: partialWarnings,
           settings: {
             theme: us.theme || "auto",
             palette: us.palette || "classic",
@@ -915,9 +1009,12 @@
       }).catch(function (err) {
         if (isAuthError(err)) {
           setSyncState({ status: "error", error: "Session expired" });
-          notifySessionExpired(err.message);
+          notifySessionExpired("Your session expired. Please sign in again.");
         } else {
-          setSyncState({ status: isNetworkError(err) ? "offline" : "error", error: err.message || "Failed to load data" });
+          setSyncState({
+            status: isNetworkError(err) ? "offline" : "error",
+            error: isNetworkError(err) ? "Offline — using saved data" : friendlyError(err, "Couldn't sync right now")
+          });
         }
         throw err;
       });
@@ -939,11 +1036,28 @@
       writeOutbox(uid, q);
     }
 
+    function stripEventType(rows) {
+      return (rows || []).map(function (r) {
+        var copy = Object.assign({}, r);
+        delete copy.event_type;
+        return copy;
+      });
+    }
+
     function executeOp(op) {
       if (!client) return Promise.reject(new Error("Supabase not configured"));
       if (op.action === "upsert") {
-        return Promise.resolve(client.from(op.table).upsert(op.rows, { onConflict: op.onConflict || "id" })).then(function (r) {
-          if (r && r.error) throw r.error;
+        var payloadRows = (op.table === "calendar_events" && !hasEventTypeCol) ? stripEventType(op.rows) : op.rows;
+        return Promise.resolve(client.from(op.table).upsert(payloadRows, { onConflict: op.onConflict || "id" })).then(function (r) {
+          if (r && r.error) {
+            if (op.table === "calendar_events" && isMissingColumnError(r.error, "event_type")) {
+              hasEventTypeCol = false;
+              return Promise.resolve(client.from(op.table).upsert(stripEventType(op.rows), { onConflict: op.onConflict || "id" })).then(function (r2) {
+                if (r2 && r2.error) throw r2.error;
+              });
+            }
+            throw r.error;
+          }
         });
       }
       if (op.action === "delete_ids") {
@@ -990,26 +1104,41 @@
           return Promise.resolve({ ok: true, pending: 0 });
         }
         var nextOp = cur[0];
+        if (missingTables[nextOp.table]) {
+          var skipped = readOutbox(uid).filter(function (x) { return x.opId !== nextOp.opId; });
+          writeOutbox(uid, skipped);
+          return step();
+        }
         return executeOp(nextOp).then(function () {
           var latest = readOutbox(uid);
           latest = latest.filter(function (x) { return x.opId !== nextOp.opId; });
           writeOutbox(uid, latest);
           return step();
         }).catch(function (err) {
+          if (isSchemaCacheError(err) && (nextOp.table === "calendar_events" || nextOp.table === "gcal_sync_queue" || nextOp.table === "reminder_states")) {
+            missingTables[nextOp.table] = true;
+            if (typeof console !== "undefined" && console.warn) {
+              console.warn("[TaskMatrix] Skipping unavailable table:", nextOp.table, err.message || err.code);
+            }
+            var filtered = readOutbox(uid).filter(function (x) { return x.table !== nextOp.table; });
+            writeOutbox(uid, filtered);
+            return step();
+          }
           flushing = false;
           if (isAuthError(err)) {
             setSyncState({ status: "error", pending: readOutbox(uid).length, error: "Session expired — sign in to finish syncing" });
             notifySessionExpired("Your session expired while saving changes. Sign in again to sync pending changes.");
-            return { ok: false, pending: readOutbox(uid).length, error: err.message };
+            return { ok: false, pending: readOutbox(uid).length, error: "Session expired" };
           }
           var offline = isNetworkError(err);
+          var friendly = offline ? "Offline — changes queued safely" : friendlyError(err, "Sync paused — will retry");
           setSyncState({
             status: offline ? "offline" : "error",
             pending: readOutbox(uid).length,
-            error: offline ? "Offline — changes queued safely" : (err.message || "Sync failed — will retry")
+            error: friendly
           });
           if (offline || (err.status && err.status >= 500)) scheduleRetry(uid);
-          return { ok: false, pending: readOutbox(uid).length, error: err.message };
+          return { ok: false, pending: readOutbox(uid).length, error: friendly };
         });
       }
 
@@ -1140,7 +1269,7 @@
     }
 
     function syncEvents(uid, events) {
-      if (!uid) return Promise.resolve();
+      if (!uid || missingTables.calendar_events) return Promise.resolve();
       var rows = (events || []).map(function (ev) { return mapEventToDb(uid, ev); });
       var ops = diffUpsertAndDelete(uid, "calendar_events", rows, "id", "calendar_events");
       return dispatchOps(uid, ops);
@@ -1209,7 +1338,7 @@
     }
 
     function syncGcalQueue(uid, gcalQueue) {
-      if (!uid) return Promise.resolve();
+      if (!uid || missingTables.gcal_sync_queue) return Promise.resolve();
       var rows = (gcalQueue || []).map(function (item) {
         var isTask = item.kind === "task";
         var targetRef = isTask ? ("task:" + item.taskId) : item.eventId;
@@ -1296,6 +1425,9 @@
       onSessionExpired: onSessionExpired,
       getSyncState: function () { return Object.assign({}, syncState); },
       getPendingCount: function (uid) { return readOutbox(uid).length; },
+      friendlyError: friendlyError,
+      isSchemaCacheError: isSchemaCacheError,
+      isCalendarCloudAvailable: function () { return !missingTables.calendar_events; },
       signUp: signUp,
       signIn: signIn,
       signInWithGoogle: signInWithGoogle,
