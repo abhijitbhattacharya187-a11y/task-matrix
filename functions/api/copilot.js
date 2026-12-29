@@ -7,6 +7,13 @@
 const VALID_QUADRANTS = ["imp-long", "imp-short", "low-long", "low-short"];
 const VALID_ACTIONS = ["brain_dump", "task_breakdown", "board_review"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TZ_RE = /^[A-Za-z0-9_\/+\-]{1,64}$/;
+const CTRL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
+const MAX_BODY_BYTES = 32768;
+const MAX_PROMPT_CHARS = 4000;
+const RATE_LIMIT_WINDOW = 60000; // 1 minute
+const MAX_REQUESTS_PER_MINUTE = 10;
+const requestCounts = new Map();
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 
 const RESPONSE_SCHEMA = {
@@ -56,14 +63,54 @@ const RESPONSE_SCHEMA = {
   required: ["action", "reply", "tasks"]
 };
 
-function jsonResponse(data, status = 200) {
+function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store"
+      "Cache-Control": "no-store",
+      ...extraHeaders
     }
   });
+}
+
+function isValidDateString(value) {
+  if (typeof value !== "string" || !DATE_RE.test(value)) return false;
+  const parts = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  return (
+    dt.getUTCFullYear() === parts[0] &&
+    dt.getUTCMonth() === parts[1] - 1 &&
+    dt.getUTCDate() === parts[2]
+  );
+}
+
+function cleanText(value, maxLen) {
+  if (typeof value !== "string") return "";
+  return value.replace(CTRL_RE, "").trim().slice(0, maxLen);
+}
+
+function checkRateLimit(key, now = Date.now()) {
+  if (requestCounts.size > 500) {
+    for (const [k, entry] of requestCounts) {
+      if (now >= entry.resetAt) requestCounts.delete(k);
+    }
+  }
+  let entry = requestCounts.get(key);
+  if (!entry || now >= entry.resetAt) {
+    entry = { count: 0, resetAt: now + RATE_LIMIT_WINDOW };
+    requestCounts.set(key, entry);
+  }
+  if (entry.count >= MAX_REQUESTS_PER_MINUTE) {
+    const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+    return { allowed: false, remaining: 0, retryAfterSec };
+  }
+  entry.count += 1;
+  return {
+    allowed: true,
+    remaining: Math.max(0, MAX_REQUESTS_PER_MINUTE - entry.count),
+    retryAfterSec: 0
+  };
 }
 
 function sanitizeIncompleteTasks(rawList) {
@@ -71,11 +118,11 @@ function sanitizeIncompleteTasks(rawList) {
   const clean = [];
   for (const item of rawList) {
     if (!item || typeof item !== "object") continue;
-    const id = typeof item.id === "string" ? item.id.trim().slice(0, 80) : "";
-    const text = typeof item.text === "string" ? item.text.trim().slice(0, 160) : "";
+    const id = cleanText(item.id, 80);
+    const text = cleanText(item.text, 160);
     if (!id || !text) continue;
     const q = VALID_QUADRANTS.includes(item.q) ? item.q : "imp-short";
-    const due = typeof item.due === "string" && DATE_RE.test(item.due) ? item.due : null;
+    const due = isValidDateString(item.due) ? item.due : null;
     const subsTotal = Number.isFinite(item.subsTotal) ? Math.max(0, Math.floor(item.subsTotal)) : 0;
     const subsDone = Number.isFinite(item.subsDone) ? Math.max(0, Math.floor(item.subsDone)) : 0;
     clean.push({ id, text, q, due, subsTotal, subsDone });
@@ -114,10 +161,10 @@ function sanitizeModelOutput(parsed, incompleteTasks) {
   if (action !== "board_review" && Array.isArray(parsed && parsed.tasks)) {
     for (const item of parsed.tasks) {
       if (!item || typeof item !== "object") continue;
-      const text = typeof item.text === "string" ? item.text.trim().slice(0, 120) : "";
+      const text = cleanText(item.text, 120);
       if (!text) continue;
       const q = VALID_QUADRANTS.includes(item.q) ? item.q : "imp-short";
-      const due_date = typeof item.due_date === "string" && DATE_RE.test(item.due_date.trim())
+      const due_date = typeof item.due_date === "string" && isValidDateString(item.due_date.trim())
         ? item.due_date.trim()
         : null;
       tasks.push({ text, q, due_date });
@@ -192,28 +239,67 @@ export async function onRequestPost(context) {
     return jsonResponse({ error: "Could not verify user session with Supabase." }, 502);
   }
 
+  // Enforce per-user rate limit (best-effort per Worker isolate) before spending Gemini quota.
+  const limit = checkRateLimit(user.id);
+  const rateHeaders = {
+    "X-RateLimit-Limit": String(MAX_REQUESTS_PER_MINUTE),
+    "X-RateLimit-Remaining": String(limit.remaining)
+  };
+  if (!limit.allowed) {
+    return jsonResponse(
+      { error: "Too many Copilot requests. Please wait a minute and try again." },
+      429,
+      { ...rateHeaders, "Retry-After": String(limit.retryAfterSec) }
+    );
+  }
+
+  const contentType = (request.headers.get("Content-Type") || "").toLowerCase();
+  if (contentType && !contentType.includes("application/json")) {
+    return jsonResponse({ error: "Content-Type must be application/json." }, 415, rateHeaders);
+  }
+
+  const contentLength = Number(request.headers.get("Content-Length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+    return jsonResponse({ error: "Request payload is too large." }, 413, rateHeaders);
+  }
+
+  let rawBody;
+  try {
+    rawBody = await request.text();
+  } catch {
+    return jsonResponse({ error: "Could not read request body." }, 400, rateHeaders);
+  }
+  if (rawBody.length > MAX_BODY_BYTES) {
+    return jsonResponse({ error: "Request payload is too large." }, 413, rateHeaders);
+  }
+
   let body;
   try {
-    body = await request.json();
+    body = JSON.parse(rawBody);
   } catch {
-    return jsonResponse({ error: "Invalid JSON request body." }, 400);
+    return jsonResponse({ error: "Invalid JSON request body." }, 400, rateHeaders);
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return jsonResponse({ error: "Request body must be a JSON object." }, 400, rateHeaders);
   }
 
-  const prompt = typeof (body && body.prompt) === "string" ? body.prompt.trim() : "";
+  if (typeof body.prompt !== "string") {
+    return jsonResponse({ error: "Please enter a prompt for Copilot." }, 400, rateHeaders);
+  }
+  const prompt = cleanText(body.prompt, MAX_PROMPT_CHARS + 1);
   if (!prompt) {
-    return jsonResponse({ error: "Please enter a prompt for Copilot." }, 400);
+    return jsonResponse({ error: "Please enter a prompt for Copilot." }, 400, rateHeaders);
   }
-  if (prompt.length > 4000) {
-    return jsonResponse({ error: "Prompt is too long (maximum 4000 characters)." }, 400);
+  if (prompt.length > MAX_PROMPT_CHARS) {
+    return jsonResponse({ error: `Prompt is too long (maximum ${MAX_PROMPT_CHARS} characters).` }, 400, rateHeaders);
   }
 
-  const today = typeof (body && body.today) === "string" && DATE_RE.test(body.today)
+  const today = isValidDateString(body.today)
     ? body.today
     : new Date().toISOString().slice(0, 10);
-  const timezone = typeof (body && body.timezone) === "string" && body.timezone.trim()
-    ? body.timezone.trim().slice(0, 64)
-    : "UTC";
-  const incompleteTasks = sanitizeIncompleteTasks(body && body.incompleteTasks);
+  const rawTz = typeof body.timezone === "string" ? body.timezone.trim() : "";
+  const timezone = TZ_RE.test(rawTz) ? rawTz : "UTC";
+  const incompleteTasks = sanitizeIncompleteTasks(body.incompleteTasks);
 
   const userPayload = JSON.stringify({
     prompt,
@@ -274,5 +360,5 @@ export async function onRequestPost(context) {
     return jsonResponse({ error: "Gemini returned malformed JSON." }, 502);
   }
 
-  return jsonResponse(sanitizeModelOutput(parsed, incompleteTasks), 200);
+  return jsonResponse(sanitizeModelOutput(parsed, incompleteTasks), 200, rateHeaders);
 }

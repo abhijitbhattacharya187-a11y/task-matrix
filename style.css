@@ -30,11 +30,11 @@
   /* Student Calendar semantic colors */
   --cal-class: #1F6FE5;
   --cal-lab: #7B4FD6;
-  --cal-holiday: #158A63;
+  --cal-holiday: #127D59;
   --cal-event: #59627A;
 
-  --ok: #158A63;
-  --warn: #B86E08;
+  --ok: #127D59;
+  --warn: #9C5C00;
   --err: #D93848;
 
   --font: "Figtree", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -108,6 +108,91 @@
   --sh1: 0 1px 2px rgba(0, 0, 0, .28), 0 8px 24px rgba(0, 0, 0, .22);
   --sh2: 0 4px 12px rgba(0, 0, 0, .4), 0 24px 56px rgba(0, 0, 0, .45);
   color-scheme: dark;
+}
+
+/* Color Palettes: Ocean, Sunset, Forest, Lavender (Light + Dark / Auto) */
+:root[data-palette="ocean"] {
+  --bg: #EEF4F8; --card: #FFFFFF; --card-2: #E2ECF3; --side-bg: #FFFFFF;
+  --line: #D3E0EA; --text: #14232E; --mute: #4B6172;
+  --a: #147474; --b: #9A6008; --c: #2159A8; --d: #B83B0B;
+  --cal-class: #2159A8; --cal-lab: #147474; --cal-holiday: #127D59; --cal-event: #4B6172;
+}
+:root[data-palette="ocean"][data-theme="dark"] {
+  --bg: #0F1A22; --card: #172430; --card-2: #1F3040; --side-bg: #121E28;
+  --line: #263A49; --text: #E8F0F5; --mute: #8EA6B8;
+  --a: #4FD1C5; --b: #F0B35A; --c: #6AA9F0; --d: #F08A6B;
+  --cal-class: #6AA9F0; --cal-lab: #4FD1C5; --cal-holiday: #4DD4A3; --cal-event: #8EA6B8;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="ocean"]:not([data-theme="light"]) {
+    --bg: #0F1A22; --card: #172430; --card-2: #1F3040; --side-bg: #121E28;
+    --line: #263A49; --text: #E8F0F5; --mute: #8EA6B8;
+    --a: #4FD1C5; --b: #F0B35A; --c: #6AA9F0; --d: #F08A6B;
+    --cal-class: #6AA9F0; --cal-lab: #4FD1C5; --cal-holiday: #4DD4A3; --cal-event: #8EA6B8;
+  }
+}
+
+:root[data-palette="sunset"] {
+  --bg: #FBF3EE; --card: #FFFFFF; --card-2: #F3E5DC; --side-bg: #FFFFFF;
+  --line: #ECD9CD; --text: #2A1B14; --mute: #6E5347;
+  --a: #2C7554; --b: #9D5E08; --c: #7E41B5; --d: #C4323D;
+  --cal-class: #7E41B5; --cal-lab: #C4323D; --cal-holiday: #2C7554; --cal-event: #6E5347;
+}
+:root[data-palette="sunset"][data-theme="dark"] {
+  --bg: #1D1512; --card: #291D19; --card-2: #362620; --side-bg: #221814;
+  --line: #44312A; --text: #F6ECE6; --mute: #B89D91;
+  --a: #6FD1A0; --b: #F2A850; --c: #B58AEE; --d: #F07A82;
+  --cal-class: #B58AEE; --cal-lab: #F07A82; --cal-holiday: #6FD1A0; --cal-event: #B89D91;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="sunset"]:not([data-theme="light"]) {
+    --bg: #1D1512; --card: #291D19; --card-2: #362620; --side-bg: #221814;
+    --line: #44312A; --text: #F6ECE6; --mute: #B89D91;
+    --a: #6FD1A0; --b: #F2A850; --c: #B58AEE; --d: #F07A82;
+    --cal-class: #B58AEE; --cal-lab: #F07A82; --cal-holiday: #6FD1A0; --cal-event: #B89D91;
+  }
+}
+
+:root[data-palette="forest"] {
+  --bg: #F1F4EE; --card: #FDFEFB; --card-2: #E4EAE0; --side-bg: #FDFEFB;
+  --line: #D6DCCD; --text: #18231B; --mute: #4D6052;
+  --a: #266D43; --b: #8F6808; --c: #2D687D; --d: #A23E27;
+  --cal-class: #2D687D; --cal-lab: #8F6808; --cal-holiday: #266D43; --cal-event: #4D6052;
+}
+:root[data-palette="forest"][data-theme="dark"] {
+  --bg: #121A14; --card: #1A241D; --card-2: #233026; --side-bg: #151E17;
+  --line: #2C3B30; --text: #E9F0E6; --mute: #92A997;
+  --a: #6FCF8F; --b: #E3B952; --c: #6AB5C9; --d: #E58A6E;
+  --cal-class: #6AB5C9; --cal-lab: #E3B952; --cal-holiday: #6FCF8F; --cal-event: #92A997;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="forest"]:not([data-theme="light"]) {
+    --bg: #121A14; --card: #1A241D; --card-2: #233026; --side-bg: #151E17;
+    --line: #2C3B30; --text: #E9F0E6; --mute: #92A997;
+    --a: #6FCF8F; --b: #E3B952; --c: #6AB5C9; --d: #E58A6E;
+    --cal-class: #6AB5C9; --cal-lab: #E3B952; --cal-holiday: #6FCF8F; --cal-event: #92A997;
+  }
+}
+
+:root[data-palette="lavender"] {
+  --bg: #F4F2FB; --card: #FFFFFF; --card-2: #E9E5F5; --side-bg: #FFFFFF;
+  --line: #E0DCF0; --text: #1E1A2E; --mute: #5D547A;
+  --a: #2A7A5F; --b: #9C6408; --c: #5E4BBF; --d: #AD3866;
+  --cal-class: #5E4BBF; --cal-lab: #AD3866; --cal-holiday: #2A7A5F; --cal-event: #5D547A;
+}
+:root[data-palette="lavender"][data-theme="dark"] {
+  --bg: #16131F; --card: #211C2E; --card-2: #2C253D; --side-bg: #1A1625;
+  --line: #373049; --text: #EFEAF8; --mute: #A39AB8;
+  --a: #66CFA6; --b: #EAB25A; --c: #A393F5; --d: #F07AA6;
+  --cal-class: #A393F5; --cal-lab: #F07AA6; --cal-holiday: #66CFA6; --cal-event: #A39AB8;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="lavender"]:not([data-theme="light"]) {
+    --bg: #16131F; --card: #211C2E; --card-2: #2C253D; --side-bg: #1A1625;
+    --line: #373049; --text: #EFEAF8; --mute: #A39AB8;
+    --a: #66CFA6; --b: #EAB25A; --c: #A393F5; --d: #F07AA6;
+    --cal-class: #A393F5; --cal-lab: #F07AA6; --cal-holiday: #66CFA6; --cal-event: #A39AB8;
+  }
 }
 
 /* ---------------------------------------------------------------------------

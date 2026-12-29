@@ -118,11 +118,11 @@
     <form class="auth-form" id="newpw-form" novalidate hidden>
       <div class="otp-head">
         <h2>Set New Password</h2>
-        <p class="auth-sub">Choose a strong new password (at least 8 characters).</p>
+        <p class="auth-sub">Choose a strong new password (at least 6 characters).</p>
       </div>
       <div class="auth-field">
         <label for="newpw-pass">New password</label>
-        <input id="newpw-pass" type="password" autocomplete="new-password" maxlength="128" placeholder="At least 8 characters" required>
+        <input id="newpw-pass" type="password" autocomplete="new-password" maxlength="128" placeholder="At least 6 characters" required>
       </div>
       <div class="auth-field">
         <label for="newpw-confirm">Confirm new password</label>
@@ -229,9 +229,15 @@
 <section data-sec="calendar"><h1>Calendar</h1><p class="sub">Tap a day to add events and tasks due that day.</p><div class="cal" id="cal" style="margin-top:0"></div></section>
 <section data-sec="myday" id="myday"></section>
 <section data-sec="focus" id="focus"></section>
-<section data-sec="settings" id="settings"></section>
-<section data-sec="notes" id="notes"></section>
-<section data-sec="projects" id="projects"></section>
+<section data-sec="settings" id="settings">
+  <div id="settings-content"></div>
+</section>
+<section data-sec="notes" id="notes">
+  <div id="notes-content"></div>
+</section>
+<section data-sec="projects" id="projects">
+  <div id="projects-content"></div>
+</section>
 </div>
 </main></div>
 <div class="scrim" id="scrim"></div>
