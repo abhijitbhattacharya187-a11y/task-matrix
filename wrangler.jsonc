@@ -2,6 +2,10 @@
   "name": "task-matrix",
   "main": "worker.js",
   "compatibility_date": "2026-12-16",
+  "vars": {
+    "SUPABASE_URL": "https://hctxzsxiifrrupkflfrv.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_-HPSQg_opGEB6FBd6SzBMA_YIGx48DN"
+  },
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
