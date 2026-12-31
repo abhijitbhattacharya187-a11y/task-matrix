@@ -63,6 +63,27 @@ const RESPONSE_SCHEMA = {
   required: ["action", "reply", "tasks"]
 };
 
+const AUTH_TIMEOUT_MS = 8000;
+const GEMINI_TIMEOUT_MS = 25000;
+const textEncoder = new TextEncoder();
+
+function utf8ByteLength(value) {
+  return textEncoder.encode(value).byteLength;
+}
+
+function fetchWithTimeout(url, options, timeoutMs) {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
+function isTimeoutError(err) {
+  return !!(err && (err.name === "TimeoutError" || err.name === "AbortError"));
+}
+
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
@@ -221,13 +242,20 @@ export async function onRequestPost(context) {
   // Verify the logged-in user's Supabase JWT before spending Gemini quota.
   let user = null;
   try {
-    const authRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        apikey: supabaseAnonKey
-      }
-    });
+    const authRes = await fetchWithTimeout(
+      `${supabaseUrl}/auth/v1/user`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          apikey: supabaseAnonKey
+        }
+      },
+      AUTH_TIMEOUT_MS
+    );
+    if (authRes.status >= 500) {
+      return jsonResponse({ error: "Auth service is temporarily unavailable. Please try again." }, 502);
+    }
     if (!authRes.ok) {
       return jsonResponse({ error: "Invalid or expired session. Please sign in again." }, 401);
     }
@@ -235,8 +263,11 @@ export async function onRequestPost(context) {
     if (!user || !user.id) {
       return jsonResponse({ error: "Unauthorized user session." }, 401);
     }
-  } catch {
-    return jsonResponse({ error: "Could not verify user session with Supabase." }, 502);
+  } catch (err) {
+    return jsonResponse(
+      { error: isTimeoutError(err) ? "Session verification timed out. Please try again." : "Could not verify user session with Supabase." },
+      isTimeoutError(err) ? 504 : 502
+    );
   }
 
   // Enforce per-user rate limit (best-effort per Worker isolate) before spending Gemini quota.
@@ -269,7 +300,7 @@ export async function onRequestPost(context) {
   } catch {
     return jsonResponse({ error: "Could not read request body." }, 400, rateHeaders);
   }
-  if (rawBody.length > MAX_BODY_BYTES) {
+  if (utf8ByteLength(rawBody) > MAX_BODY_BYTES) {
     return jsonResponse({ error: "Request payload is too large." }, 413, rateHeaders);
   }
 
@@ -308,37 +339,54 @@ export async function onRequestPost(context) {
 
   let geminiRes;
   try {
-    geminiRes = await fetch(GEMINI_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": geminiApiKey
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: buildSystemInstruction(today, timezone) }]
+    geminiRes = await fetchWithTimeout(
+      GEMINI_URL,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": geminiApiKey
         },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: userPayload }]
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: buildSystemInstruction(today, timezone) }]
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: userPayload }]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+            responseSchema: RESPONSE_SCHEMA
           }
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: "application/json",
-          responseSchema: RESPONSE_SCHEMA
-        }
-      })
-    });
-  } catch {
-    return jsonResponse({ error: "Failed to reach Gemini API." }, 502);
+        })
+      },
+      GEMINI_TIMEOUT_MS
+    );
+  } catch (err) {
+    return jsonResponse(
+      { error: isTimeoutError(err) ? "AI Copilot took too long to respond. Please try again." : "Failed to reach AI Copilot service." },
+      isTimeoutError(err) ? 504 : 502,
+      rateHeaders
+    );
   }
 
   const geminiJson = await geminiRes.json().catch(() => null);
   if (!geminiRes.ok) {
-    const msg = (geminiJson && geminiJson.error && geminiJson.error.message) || `Gemini API error (${geminiRes.status})`;
-    return jsonResponse({ error: msg }, geminiRes.status >= 400 && geminiRes.status < 500 ? 400 : 502);
+    const rawMsg = geminiJson && geminiJson.error && geminiJson.error.message;
+    if (rawMsg && typeof console !== "undefined" && console.warn) {
+      console.warn("[copilot] Gemini error", geminiRes.status, rawMsg);
+    }
+    if (geminiRes.status === 429) {
+      return jsonResponse({ error: "AI Copilot is busy right now. Please try again in a moment." }, 429, rateHeaders);
+    }
+    if (geminiRes.status >= 400 && geminiRes.status < 500) {
+      return jsonResponse({ error: "AI Copilot could not process that request. Try rephrasing it." }, 400, rateHeaders);
+    }
+    return jsonResponse({ error: "AI Copilot is temporarily unavailable. Please try again." }, 502, rateHeaders);
   }
 
   const rawText = geminiJson &&

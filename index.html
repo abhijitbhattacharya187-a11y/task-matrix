@@ -13,6 +13,7 @@
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <div class="auth-wrap" id="auth-screen" hidden>
   <div class="auth-card" role="region" aria-labelledby="auth-title">
     <div class="auth-brand">
@@ -241,8 +242,8 @@
 </div>
 </main></div>
 <div class="scrim" id="scrim"></div>
-<div class="full" id="full" hidden></div>
-<div class="full" id="day" hidden></div>
+<div class="full" id="full" role="dialog" aria-modal="true" aria-label="Quadrant tasks" hidden></div>
+<div class="full" id="day" role="dialog" aria-modal="true" aria-label="Day details" hidden></div>
 <div class="full habits-full" id="habits-full" role="dialog" aria-modal="true" aria-labelledby="habits-modal-title" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>

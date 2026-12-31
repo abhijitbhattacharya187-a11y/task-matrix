@@ -130,11 +130,13 @@
     var habits = state.habits.filter(function (habit) {
       return !habit.archived && dueToday(habit, today);
     });
+    var subEl = document.querySelector("#habits-strip .habits-strip-head p");
     if (state.loading) {
       box.appendChild(node("span", "habits-empty", "Loading habits…"));
       return;
     }
     if (!habits.length) {
+      if (subEl) subEl.textContent = "Small steps, done consistently.";
       var empWrap = node("div", "habits-empty-row");
       empWrap.appendChild(node("span", "habits-empty", "No habits due today yet."));
       var addBtn = node("button", "habits-empty-btn", "Add a habit");
@@ -147,10 +149,12 @@
       box.appendChild(empWrap);
       return;
     }
+    var doneCount = 0;
     habits.forEach(function (habit) {
       var isDone = state.logs.some(function (log) {
         return log.habit_id === habit.id && log.completed_date === today;
       });
+      if (isDone) doneCount++;
       var pill = node("label", "habit-pill" + (isDone ? " is-done" : "") + (state.justDoneKey === habit.id + "|" + today ? " just-done" : ""));
       pill.style.setProperty("--habit-color", safeColor(habit.category_color));
       var checkbox = node("input");
@@ -167,6 +171,11 @@
       if (streakCount > 0) pill.appendChild(node("em", "habit-pill-streak", streakCount + "d"));
       box.appendChild(pill);
     });
+    if (subEl) {
+      subEl.textContent = doneCount === habits.length
+        ? "All " + habits.length + " done today. Nice work."
+        : doneCount + " of " + habits.length + " done today.";
+    }
   }
 
   function node(tag, className, text) {
@@ -210,20 +219,35 @@
     });
   }
 
+  var lastFocusEl = null;
+  var COLLAPSE_KEY = "task-matrix-habits-collapsed-v1";
+
   function openView() {
     var modal = document.getElementById("habits-full");
     if (!modal) return;
+    lastFocusEl = document.activeElement;
     modal.hidden = false;
     renderView();
     document.body.style.overflow = "hidden";
+    var backBtn = modal.querySelector(".back");
+    if (backBtn) backBtn.focus();
   }
 
   function closeView() {
     var modal = document.getElementById("habits-full");
-    if (!modal) return;
+    if (!modal || modal.hidden) return;
     modal.hidden = true;
     modal.innerHTML = "";
     document.body.style.overflow = "";
+    if (lastFocusEl && typeof lastFocusEl.focus === "function") {
+      try { lastFocusEl.focus(); } catch (e) {}
+    }
+    lastFocusEl = null;
+  }
+
+  function isOpen() {
+    var modal = document.getElementById("habits-full");
+    return !!(modal && !modal.hidden);
   }
 
   function addFormField(form, labelText, input) {
@@ -272,7 +296,11 @@
 
     form.addEventListener("submit", function (event) {
       event.preventDefault();
-      if (!title.value.trim()) return;
+      if (!title.value.trim()) {
+        toast("Enter a habit name first");
+        title.focus();
+        return;
+      }
       save.disabled = true;
       var uid = state.userId;
       var values = {
@@ -387,11 +415,13 @@
     grid.setAttribute("role", "img");
     grid.setAttribute("aria-label", "Completion history for " + habit.title + " over the last 30 days");
     var today = getLocalDateString();
+    var doneDates = Object.create(null);
+    state.logs.forEach(function (log) {
+      if (log.habit_id === habit.id) doneDates[log.completed_date] = true;
+    });
     for (var offset = 29; offset >= 0; offset--) {
       var date = addDays(today, -offset);
-      var complete = state.logs.some(function (log) {
-        return log.habit_id === habit.id && log.completed_date === date;
-      });
+      var complete = !!doneDates[date];
       var cell = node("span", "habit-history-day" + (complete ? " is-complete" : ""));
       cell.title = date + (complete ? " · completed" : " · not completed");
       cell.setAttribute("aria-hidden", "true");
@@ -401,9 +431,7 @@
 
     var actions = node("div", "habit-card-actions");
     if (!habit.archived && dueToday(habit, today)) {
-      var checked = state.logs.some(function (log) {
-        return log.habit_id === habit.id && log.completed_date === today;
-      });
+      var checked = !!doneDates[today];
       var pending = !!state.pending[habit.id + "|" + today];
       var check = node("button", "habit-secondary", checked ? "Completed today" : "Mark today done");
       check.type = "button";
@@ -459,16 +487,26 @@
       open.dataset.bound = "true";
       open.addEventListener("click", openView);
     }
+    function setCollapsed(collapsed) {
+      var strip = document.getElementById("habits-strip");
+      var btn = document.getElementById("habits-collapse");
+      if (btn) {
+        btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        btn.setAttribute("aria-label", collapsed ? "Expand Today's Habits" : "Collapse Today's Habits");
+        btn.textContent = collapsed ? "⌄" : "⌃";
+      }
+      if (strip) strip.classList.toggle("is-collapsed", collapsed);
+    }
     var collapse = document.getElementById("habits-collapse");
+    try {
+      setCollapsed(localStorage.getItem(COLLAPSE_KEY) === "1");
+    } catch (e) {}
     if (collapse && !collapse.dataset.bound) {
       collapse.dataset.bound = "true";
       collapse.addEventListener("click", function () {
-        var strip = document.getElementById("habits-strip");
-        var expanded = collapse.getAttribute("aria-expanded") !== "false";
-        collapse.setAttribute("aria-expanded", expanded ? "false" : "true");
-        collapse.setAttribute("aria-label", expanded ? "Expand Today's Habits" : "Collapse Today's Habits");
-        collapse.textContent = expanded ? "⌄" : "⌃";
-        strip.classList.toggle("is-collapsed", expanded);
+        var nextCollapsed = collapse.getAttribute("aria-expanded") !== "false";
+        setCollapsed(nextCollapsed);
+        try { localStorage.setItem(COLLAPSE_KEY, nextCollapsed ? "1" : "0"); } catch (e) {}
       });
     }
     return load();
@@ -482,10 +520,14 @@
     state.pending = Object.create(null);
     state.onPushToQ2 = null;
     state.loading = false;
+    lastFocusEl = null;
     var modal = document.getElementById("habits-full");
     if (modal) {
       modal.hidden = true;
       modal.innerHTML = "";
+    }
+    if (typeof document !== "undefined" && document.body) {
+      document.body.style.overflow = "";
     }
     var pills = pillContainer();
     if (pills) pills.innerHTML = "";
@@ -494,6 +536,8 @@
   var api = {
     init: init,
     reset: reset,
+    isOpen: isOpen,
+    closeView: closeView,
     getLocalDateString: getLocalDateString,
     currentStreak: currentStreak
   };

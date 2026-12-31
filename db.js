@@ -77,6 +77,13 @@
     return m ? m[1] : null;
   }
 
+  function localDateStr(date) {
+    var d = date || new Date();
+    return d.getFullYear() + "-" +
+      String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0");
+  }
+
   function quadrantFlags(q) {
     if (q === "imp-long") return { importance: true, urgency: true, horizon: "long", priority_level: "critical", priority_points: 50 };
     if (q === "imp-short") return { importance: true, urgency: false, horizon: "short", priority_level: "high", priority_points: 30 };
@@ -140,6 +147,8 @@
     var debounceTimers = {};
     var missingTables = {};
     var hasEventTypeCol = true;
+    var hasBankedPtsCol = true;
+    var pendingNoteFlush = null;
     var VALID_EV_TYPES = ["event", "class", "lab", "holiday"];
     var lastSyncedSnapshots = {
       tasks: {},
@@ -509,7 +518,10 @@
     function signOut() {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       Object.keys(debounceTimers).forEach(function (k) { clearTimeout(debounceTimers[k]); delete debounceTimers[k]; });
+      pendingNoteFlush = null;
       missingTables = {};
+      hasEventTypeCol = true;
+      hasBankedPtsCol = true;
       resetSnapshots();
       setSyncState({ status: "idle", pending: 0, error: "" });
       if (!client) return Promise.resolve();
@@ -578,6 +590,7 @@
         subs: subs,
         deferCount: row.rollover_count || 0
       };
+      if (typeof row.banked_points === "number" && row.banked_points > 0) task.bp = Math.floor(row.banked_points);
       if (task.done && typeof row.priority_points === "number") task.pts = row.priority_points;
       return task;
     }
@@ -589,7 +602,7 @@
       if (isSuggestion) {
         t.origId = id;
         t.id = id;
-        return {
+        var sugRow = {
           id: id,
           user_id: uid,
           title: String(t.text || ""),
@@ -610,9 +623,11 @@
           client_ts: t.movedAt || Date.now(),
           sort_order: sortIdx
         };
+        if (hasBankedPtsCol) sugRow.banked_points = 0;
+        return sugRow;
       }
       t.id = id;
-      return {
+      var taskRow = {
         id: id,
         user_id: uid,
         title: String(t.text || ""),
@@ -635,6 +650,8 @@
         client_ts: t.ts || Date.now(),
         sort_order: sortIdx
       };
+      if (hasBankedPtsCol) taskRow.banked_points = Math.max(0, Math.floor(t.bp || 0));
+      return taskRow;
     }
 
     function mapSubtaskToDb(uid, taskId, s, sortIdx) {
@@ -744,7 +761,7 @@
         user_id: uid,
         title: String(ev.text || ""),
         notes: String(ev.notes || ""),
-        event_date: dateOnly(ev.date) || new Date().toISOString().slice(0, 10),
+        event_date: dateOnly(ev.date) || localDateStr(),
         start_time: String(ev.start || ""),
         end_time: String(ev.end || ""),
         duration_min: calcDurationMin(ev.start, ev.end),
@@ -786,7 +803,7 @@
         task_id: tid,
         task_title: String(s.task || ""),
         quadrant: (["imp-long", "imp-short", "low-long", "low-short"].indexOf(s.q) >= 0) ? s.q : null,
-        session_date: dateOnly(s.d) || new Date().toISOString().slice(0, 10),
+        session_date: dateOnly(s.d) || localDateStr(),
         started_at: s.start || Date.now(),
         duration_sec: durSec,
         planned_minutes: Math.min(360, Math.max(0, Math.round(durSec / 60))),
@@ -848,6 +865,9 @@
         var profile = results[0].data || null;
         var us = results[1].data || {};
         var taskRows = results[2].data || [];
+        if (taskRows.length && !Object.prototype.hasOwnProperty.call(taskRows[0], "banked_points")) {
+          hasBankedPtsCol = false;
+        }
         var subRows = results[3].data || [];
         var projRows = results[4].data || [];
         var ptaskRows = results[5].data || [];
@@ -1036,10 +1056,10 @@
       writeOutbox(uid, q);
     }
 
-    function stripEventType(rows) {
+    function stripCol(rows, col) {
       return (rows || []).map(function (r) {
         var copy = Object.assign({}, r);
-        delete copy.event_type;
+        delete copy[col];
         return copy;
       });
     }
@@ -1047,12 +1067,20 @@
     function executeOp(op) {
       if (!client) return Promise.reject(new Error("Supabase not configured"));
       if (op.action === "upsert") {
-        var payloadRows = (op.table === "calendar_events" && !hasEventTypeCol) ? stripEventType(op.rows) : op.rows;
+        var payloadRows = op.rows;
+        if (op.table === "calendar_events" && !hasEventTypeCol) payloadRows = stripCol(payloadRows, "event_type");
+        if (op.table === "tasks" && !hasBankedPtsCol) payloadRows = stripCol(payloadRows, "banked_points");
         return Promise.resolve(client.from(op.table).upsert(payloadRows, { onConflict: op.onConflict || "id" })).then(function (r) {
           if (r && r.error) {
             if (op.table === "calendar_events" && isMissingColumnError(r.error, "event_type")) {
               hasEventTypeCol = false;
-              return Promise.resolve(client.from(op.table).upsert(stripEventType(op.rows), { onConflict: op.onConflict || "id" })).then(function (r2) {
+              return Promise.resolve(client.from(op.table).upsert(stripCol(payloadRows, "event_type"), { onConflict: op.onConflict || "id" })).then(function (r2) {
+                if (r2 && r2.error) throw r2.error;
+              });
+            }
+            if (op.table === "tasks" && isMissingColumnError(r.error, "banked_points")) {
+              hasBankedPtsCol = false;
+              return Promise.resolve(client.from(op.table).upsert(stripCol(payloadRows, "banked_points"), { onConflict: op.onConflict || "id" })).then(function (r2) {
                 if (r2 && r2.error) throw r2.error;
               });
             }
@@ -1115,7 +1143,7 @@
           writeOutbox(uid, latest);
           return step();
         }).catch(function (err) {
-          if (isSchemaCacheError(err) && (nextOp.table === "calendar_events" || nextOp.table === "gcal_sync_queue" || nextOp.table === "reminder_states")) {
+          if (isSchemaCacheError(err) && (nextOp.table === "calendar_events" || nextOp.table === "gcal_sync_queue" || nextOp.table === "reminder_states" || nextOp.table === "suggestion_dismissals")) {
             missingTables[nextOp.table] = true;
             if (typeof console !== "undefined" && console.warn) {
               console.warn("[TaskMatrix] Skipping unavailable table:", nextOp.table, err.message || err.code);
@@ -1256,16 +1284,25 @@
     function syncNotes(uid, notes, debounceMs) {
       if (!uid) return Promise.resolve();
       var run = function () {
+        clearTimeout(debounceTimers.notes);
+        delete debounceTimers.notes;
+        pendingNoteFlush = null;
         var rows = (notes || []).map(function (n) { return mapNoteToDb(uid, n); });
         var ops = diffUpsertAndDelete(uid, "notes", rows, "id", "notes");
         return dispatchOps(uid, ops);
       };
       if (debounceMs && debounceMs > 0) {
+        pendingNoteFlush = run;
         clearTimeout(debounceTimers.notes);
         debounceTimers.notes = setTimeout(run, debounceMs);
         return Promise.resolve();
       }
       return run();
+    }
+
+    function flushNotes() {
+      if (typeof pendingNoteFlush === "function") return pendingNoteFlush();
+      return Promise.resolve();
     }
 
     function syncEvents(uid, events) {
@@ -1321,7 +1358,7 @@
 
     function syncReminders(uid, rdone) {
       if (!uid) return Promise.resolve();
-      var today = new Date().toISOString().slice(0, 10);
+      var today = localDateStr();
       return dispatchOps(uid, [{
         opId: uuid(),
         opKey: "reminder_states:" + today,
@@ -1441,6 +1478,7 @@
       syncTasksAndSuggestions: syncTasksAndSuggestions,
       syncProjects: syncProjects,
       syncNotes: syncNotes,
+      flushNotes: flushNotes,
       syncEvents: syncEvents,
       syncScoreLedger: syncScoreLedger,
       syncFocusSessions: syncFocusSessions,
