@@ -1,8 +1,14 @@
-# Exclude server code, config, git metadata, dependencies, and SQL files from static assets
+# Exclude server code, config, git metadata, dependencies, docs, build scripts, and SQL files from static assets
 worker.js
 wrangler.jsonc
 functions
 functions/**
+scripts
+scripts/**
+supabase
+supabase/**
+README.md
+.gitignore
 .dev.vars
 .dev.vars.*
 .env
