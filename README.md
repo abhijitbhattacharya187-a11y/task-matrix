@@ -5,7 +5,7 @@ An Eisenhower-matrix task manager for students, built as a static frontend + Clo
 ## Features
 
 - **Eisenhower Matrix** — 2×2 grid (Do it now / Schedule it / Delegate it / Eliminate it) with points, subtasks, and due dates
-- **AI Copilot** — brain dumps, task breakdowns, and board reviews powered by Gemini 2.5 Flash (server-side via Cloudflare Worker, user verified against Supabase Auth before any AI spend)
+- **AI Copilot** — brain dumps, task breakdowns, and board reviews powered by Gemini (`gemini-3.5-flash-lite` by default, configurable via `GEMINI_MODEL`; server-side via Cloudflare Worker, user verified against Supabase Auth before any AI spend)
 - **Google Calendar sync** — two-way sync of scheduled tasks and events via Google Identity Services, with an offline queue and retry/backoff
 - **My Day** — timeline grouped by date (today, upcoming 14 days, overdue)
 - **Calendar** — month view with student event types (class / lab / holiday / event)

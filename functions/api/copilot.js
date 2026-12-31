@@ -1,20 +1,28 @@
 /**
- * Cloudflare Pages Function: POST /api/copilot
- * Verifies the caller's Supabase JWT via /auth/v1/user, then calls Gemini 2.5 Flash
- * with strict JSON responseSchema for brain dumps, task breakdowns, and board reviews.
+ * Cloudflare Worker / Pages Function: POST /api/copilot
+ * Verifies the caller's Supabase JWT via /auth/v1/user, then calls Gemini
+ * (default: gemini-3.5-flash-lite) with strict JSON responseSchema for
+ * brain dumps, task breakdowns, and board reviews.
  */
 
 const VALID_QUADRANTS = ["imp-long", "imp-short", "low-long", "low-short"];
 const VALID_ACTIONS = ["brain_dump", "task_breakdown", "board_review"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TZ_RE = /^[A-Za-z0-9_\/+\-]{1,64}$/;
+const MODEL_RE = /^[a-z0-9.\-]{3,64}$/i;
 const CTRL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 const MAX_BODY_BYTES = 32768;
 const MAX_PROMPT_CHARS = 4000;
 const RATE_LIMIT_WINDOW = 60000; // 1 minute
 const MAX_REQUESTS_PER_MINUTE = 10;
 const requestCounts = new Map();
-const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+function getGeminiUrl(env) {
+  const raw = String((env && env.GEMINI_MODEL) || "").trim();
+  const model = MODEL_RE.test(raw) ? raw : DEFAULT_GEMINI_MODEL;
+  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
 
 const RESPONSE_SCHEMA = {
   type: "OBJECT",
@@ -340,7 +348,7 @@ export async function onRequestPost(context) {
   let geminiRes;
   try {
     geminiRes = await fetchWithTimeout(
-      GEMINI_URL,
+      getGeminiUrl(env),
       {
         method: "POST",
         headers: {
@@ -382,6 +390,9 @@ export async function onRequestPost(context) {
     }
     if (geminiRes.status === 429) {
       return jsonResponse({ error: "AI Copilot is busy right now. Please try again in a moment." }, 429, rateHeaders);
+    }
+    if (geminiRes.status === 404) {
+      return jsonResponse({ error: "AI Copilot model is currently unavailable. Please try again later." }, 502, rateHeaders);
     }
     if (geminiRes.status >= 400 && geminiRes.status < 500) {
       return jsonResponse({ error: "AI Copilot could not process that request. Try rephrasing it." }, 400, rateHeaders);
