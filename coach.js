@@ -1587,9 +1587,35 @@
     body.appendChild(grid);
   }
 
+  var panelCloseTimer = null;
+  var panelWasOpen = false;
+
+  function closeCoachPanel() {
+    var panel = document.querySelector("#coach-root .coach-panel");
+    var wait = (root.TaskMatrixMotion && root.TaskMatrixMotion.fluidDelay) ? root.TaskMatrixMotion.fluidDelay() : 0;
+    if (panelCloseTimer) { clearTimeout(panelCloseTimer); panelCloseTimer = null; }
+    var finish = function () {
+      panelCloseTimer = null;
+      state.open = false;
+      state.cfg.minimized = true;
+      persistCfg();
+      renderRoot();
+    };
+    if (panel && wait > 0) {
+      panel.classList.remove("is-open");
+      panel.classList.add("is-closing");
+      panelCloseTimer = setTimeout(finish, wait);
+    } else {
+      finish();
+    }
+  }
+
   function renderRoot() {
     var rootEl = document.getElementById("coach-root");
     if (!rootEl) return;
+    var justOpened = state.open && !panelWasOpen;
+    panelWasOpen = !!state.open;
+    if (panelCloseTimer && state.open) { clearTimeout(panelCloseTimer); panelCloseTimer = null; }
     rootEl.innerHTML = "";
     if (!state.cfg.enabled) return;
 
@@ -1597,7 +1623,7 @@
     var wrap = el("div", "coach-wrap");
 
     if (state.open) {
-      var panel = el("section", "coach-panel");
+      var panel = el("section", "coach-panel" + (justOpened ? "" : " is-open"));
       panel.setAttribute("role", "dialog");
       panel.setAttribute("aria-label", state.cfg.name + " personal guide and voice commands");
 
@@ -1626,12 +1652,7 @@
       minBtn.type = "button";
       minBtn.title = "Close panel";
       minBtn.setAttribute("aria-label", "Close guide panel");
-      minBtn.addEventListener("click", function () {
-        state.open = false;
-        state.cfg.minimized = true;
-        persistCfg();
-        renderRoot();
-      });
+      minBtn.addEventListener("click", closeCoachPanel);
       hdActs.appendChild(muteBtn);
       hdActs.appendChild(minBtn);
       hd.appendChild(av);
@@ -1665,6 +1686,16 @@
       panel.appendChild(body);
 
       wrap.appendChild(panel);
+      if (justOpened) {
+        requestAnimationFrame(function () {
+          if (!panel.classList.contains("is-closing")) panel.classList.add("is-open");
+        });
+      }
+      if (root.TaskMatrixMotion && root.TaskMatrixMotion.syncSlidingPill) {
+        requestAnimationFrame(function () {
+          root.TaskMatrixMotion.syncSlidingPill(tabs, ".coach-tab.on", "equal", "coach-tabs");
+        });
+      }
     } else if (state.bubbleText) {
       var bub = el("div", "coach-bubble");
       bub.setAttribute("role", "status");
@@ -1718,8 +1749,12 @@
     dockBtn.appendChild(dockAv);
     dockBtn.appendChild(el("span", "coach-dock-lbl", state.cfg.name));
     dockBtn.addEventListener("click", function () {
-      state.open = !state.open;
-      state.cfg.minimized = !state.open;
+      if (state.open) {
+        closeCoachPanel();
+        return;
+      }
+      state.open = true;
+      state.cfg.minimized = false;
       state.bubbleText = "";
       persistCfg();
       renderRoot();
@@ -1743,13 +1778,11 @@
         e.preventDefault();
         startListening(tg && tg.id === "copilot-in" ? "copilot" : "dock");
       } else if (e.key === "Escape" && state.open) {
+        if (document.querySelector(".full:not([hidden])")) return;
         if (state.listening) {
           stopListening(true);
         } else {
-          state.open = false;
-          state.cfg.minimized = true;
-          persistCfg();
-          renderRoot();
+          closeCoachPanel();
         }
       }
     });

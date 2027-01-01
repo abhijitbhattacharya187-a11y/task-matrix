@@ -17,6 +17,8 @@ README.md
 .git/**
 node_modules
 node_modules/**
+.wrangler
+.wrangler/**
 *.sql
 config.local.js
 .assetsignore

@@ -232,15 +232,24 @@
   }
 
   var lastFocusEl = null;
+  var closeTimer = null;
   var COLLAPSE_KEY = "task-matrix-habits-collapsed-v1";
 
   function openView() {
     var modal = document.getElementById("habits-full");
     if (!modal) return;
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
     lastFocusEl = document.activeElement;
+    modal.classList.remove("is-closing");
     modal.hidden = false;
     renderView();
     document.body.style.overflow = "hidden";
+    if (root.TaskMatrixMotion && root.TaskMatrixMotion.showBackdrop) {
+      root.TaskMatrixMotion.showBackdrop();
+    }
+    requestAnimationFrame(function () {
+      if (!modal.classList.contains("is-closing")) modal.classList.add("is-open");
+    });
     var backBtn = modal.querySelector(".back");
     if (backBtn) backBtn.focus();
   }
@@ -248,13 +257,26 @@
   function closeView() {
     var modal = document.getElementById("habits-full");
     if (!modal || modal.hidden) return;
-    modal.hidden = true;
-    modal.innerHTML = "";
-    document.body.style.overflow = "";
-    if (lastFocusEl && typeof lastFocusEl.focus === "function") {
-      try { lastFocusEl.focus(); } catch (e) {}
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+    var wait = (root.TaskMatrixMotion && root.TaskMatrixMotion.fluidDelay) ? root.TaskMatrixMotion.fluidDelay() : 0;
+    modal.classList.remove("is-open");
+    modal.classList.add("is-closing");
+    if (root.TaskMatrixMotion && root.TaskMatrixMotion.hideBackdrop) {
+      root.TaskMatrixMotion.hideBackdrop(false);
     }
-    lastFocusEl = null;
+    var finish = function () {
+      closeTimer = null;
+      modal.hidden = true;
+      modal.classList.remove("is-closing");
+      modal.innerHTML = "";
+      if (!document.querySelector(".full:not([hidden])")) document.body.style.overflow = "";
+      if (lastFocusEl && typeof lastFocusEl.focus === "function") {
+        try { lastFocusEl.focus(); } catch (e) {}
+      }
+      lastFocusEl = null;
+    };
+    if (!wait) finish();
+    else closeTimer = setTimeout(finish, wait);
   }
 
   function isOpen() {
@@ -559,11 +581,16 @@
     state.onPushToQ2 = null;
     state.onHabitComplete = null;
     state.loading = false;
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
     lastFocusEl = null;
     var modal = document.getElementById("habits-full");
     if (modal) {
       modal.hidden = true;
+      modal.classList.remove("is-open", "is-closing");
       modal.innerHTML = "";
+    }
+    if (root.TaskMatrixMotion && root.TaskMatrixMotion.hideBackdrop) {
+      root.TaskMatrixMotion.hideBackdrop(false);
     }
     if (typeof document !== "undefined" && document.body) {
       document.body.style.overflow = "";
