@@ -56,11 +56,24 @@
     { id: "voice_cmd", title: "Voice Commander", icon: "mic", desc: "Control tasks by voice" }
   ];
 
+  var COACH_VOICES = [
+    { id: "Kore", label: "Kore \u2014 Warm & natural" },
+    { id: "Aoede", label: "Aoede \u2014 Breezy & friendly" },
+    { id: "Leda", label: "Leda \u2014 Gentle & bright" },
+    { id: "Zephyr", label: "Zephyr \u2014 Upbeat & crisp" },
+    { id: "Puck", label: "Puck \u2014 Friendly & energetic" },
+    { id: "Charon", label: "Charon \u2014 Calm & steady" },
+    { id: "Orus", label: "Orus \u2014 Clear & grounded" }
+  ];
+  var VALID_VOICE_IDS = COACH_VOICES.map(function (v) { return v.id; });
+
   var DEFAULT_CFG = {
     enabled: true,
     name: "Maya",
     persona: "supportive",
     voiceLang: "auto",
+    voiceEngine: "natural", // "natural" (Gemini AI TTS) | "browser"
+    voiceName: "Kore",
     autoStop: true,
     handsFree: false,
     speakReplies: true,
@@ -109,6 +122,9 @@
     recognition: null,
     handsFreeTimer: null,
     audioChimeCtx: null,
+    ttsAudio: null,
+    ttsCache: [],
+    speechGen: 0,
     lastPraiseIdx: -1,
     hasWelcomedSession: false,
     callbacks: {
@@ -116,6 +132,7 @@
       getCfg: null,
       saveCfg: null,
       sendRequest: null,
+      sendTtsRequest: null,
       onOperations: null,
       onNavigate: null,
       onStartFocus: null,
@@ -130,6 +147,8 @@
       name: DEFAULT_CFG.name,
       persona: DEFAULT_CFG.persona,
       voiceLang: DEFAULT_CFG.voiceLang,
+      voiceEngine: DEFAULT_CFG.voiceEngine,
+      voiceName: DEFAULT_CFG.voiceName,
       autoStop: DEFAULT_CFG.autoStop,
       handsFree: DEFAULT_CFG.handsFree,
       speakReplies: DEFAULT_CFG.speakReplies,
@@ -164,6 +183,10 @@
     if (typeof raw.voiceLang === "string") {
       var vl = raw.voiceLang.trim().slice(0, 24);
       if (vl === "auto" || SAFE_LANG_RE.test(vl)) base.voiceLang = vl;
+    }
+    if (raw.voiceEngine === "natural" || raw.voiceEngine === "browser") base.voiceEngine = raw.voiceEngine;
+    if (typeof raw.voiceName === "string" && VALID_VOICE_IDS.indexOf(raw.voiceName) >= 0) {
+      base.voiceName = raw.voiceName;
     }
     if (typeof raw.autoStop === "boolean") base.autoStop = raw.autoStop;
     if (typeof raw.handsFree === "boolean") base.handsFree = raw.handsFree;
@@ -572,51 +595,274 @@
     }
   }
 
-  function stopSpeaking() {
+  var SAFE_BLOB_AUDIO_MIMES = ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm", "audio/mp4"];
+  var MAX_TTS_CACHE = 12;
+  var SILENT_WAV_URI = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+
+  function cleanSpeechText(raw) {
+    return String(raw || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/[`*_~#>]+/g, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[^\S\r\n]+/g, " ")
+      .trim()
+      .slice(0, 500);
+  }
+
+  function unlockAudio() {
     try {
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      if (typeof Audio !== "function") return;
+      if (!state.ttsAudio) state.ttsAudio = new Audio();
+      if (state.ttsAudio.paused && !state.ttsAudio.currentSrc) {
+        state.ttsAudio.muted = true;
+        state.ttsAudio.src = SILENT_WAV_URI;
+        var p = state.ttsAudio.play();
+        if (p && typeof p.then === "function") {
+          p.then(function () {
+            if (state.ttsAudio && state.ttsAudio.src === SILENT_WAV_URI) {
+              state.ttsAudio.pause();
+              state.ttsAudio.muted = false;
+            }
+          }).catch(function () {
+            if (state.ttsAudio) state.ttsAudio.muted = false;
+          });
+        } else {
+          state.ttsAudio.muted = false;
+        }
+      }
     } catch (e) {}
   }
 
-  function speakText(text, lang, onDone) {
-    if (!state.cfg.speakReplies || !text || !window.speechSynthesis) {
-      if (typeof onDone === "function") onDone();
+  function pcm16ToWavBytes(pcmBytes, sampleRate) {
+    var rate = (Number.isFinite(sampleRate) && sampleRate >= 8000 && sampleRate <= 48000) ? Math.round(sampleRate) : 24000;
+    var header = new ArrayBuffer(44);
+    var dv = new DataView(header);
+    var writeStr = function (off, s) {
+      for (var i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    dv.setUint32(4, 36 + pcmBytes.byteLength, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    dv.setUint32(16, 16, true); // PCM chunk size
+    dv.setUint16(20, 1, true);  // linear PCM
+    dv.setUint16(22, 1, true);  // mono
+    dv.setUint32(24, rate, true);
+    dv.setUint32(28, rate * 2, true);
+    dv.setUint16(32, 2, true);  // block align
+    dv.setUint16(34, 16, true); // bits per sample
+    writeStr(36, "data");
+    dv.setUint32(40, pcmBytes.byteLength, true);
+    var out = new Uint8Array(44 + pcmBytes.byteLength);
+    out.set(new Uint8Array(header), 0);
+    out.set(pcmBytes, 44);
+    return out;
+  }
+
+  function audioPayloadToBlobUrl(b64, mime, sampleRate) {
+    var cleanMime = String(mime || "audio/wav").split(";")[0].trim().toLowerCase();
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (cleanMime === "audio/l16" || cleanMime === "audio/pcm") {
+      bytes = pcm16ToWavBytes(bytes, sampleRate);
+      cleanMime = "audio/wav";
+    } else if (cleanMime === "audio/x-wav") {
+      cleanMime = "audio/wav";
+    }
+    var safeMime = SAFE_BLOB_AUDIO_MIMES.indexOf(cleanMime) >= 0 ? cleanMime : "audio/wav";
+    return URL.createObjectURL(new Blob([bytes], { type: safeMime }));
+  }
+
+  function getCachedTtsUrl(key) {
+    for (var i = 0; i < state.ttsCache.length; i++) {
+      if (state.ttsCache[i].key === key) {
+        var hit = state.ttsCache.splice(i, 1)[0];
+        state.ttsCache.push(hit);
+        return hit.url;
+      }
+    }
+    return "";
+  }
+
+  function putCachedTtsUrl(key, url) {
+    state.ttsCache.push({ key: key, url: url });
+    while (state.ttsCache.length > MAX_TTS_CACHE) {
+      var old = state.ttsCache.shift();
+      try { if (old && old.url) URL.revokeObjectURL(old.url); } catch (e) {}
+    }
+  }
+
+  function clearTtsCache() {
+    while (state.ttsCache.length) {
+      var old = state.ttsCache.pop();
+      try { if (old && old.url) URL.revokeObjectURL(old.url); } catch (e) {}
+    }
+  }
+
+  function scoreBrowserVoice(v, targetLang) {
+    if (!v || !v.lang) return -1000;
+    var vLang = v.lang.toLowerCase();
+    var tLang = (targetLang || "").toLowerCase();
+    var tPrefix = tLang.split("-")[0];
+    var score = 0;
+    if (tLang && vLang === tLang) score += 45;
+    else if (tPrefix && vLang.indexOf(tPrefix) === 0) score += 20;
+    else return -500;
+    var name = (v.name || "").toLowerCase();
+    if (/natural|neural|multilingual/.test(name)) score += 100;
+    else if (/online/.test(name)) score += 85;
+    if (/google/.test(name)) score += 80;
+    if (/siri|enhanced|premium|samantha|lekha|rishi|karen|moira|tessa|aria|jenny|ava|andrew|emma|neerja|prabhat/.test(name)) score += 60;
+    if (!v.localService) score += 20;
+    if (/female|woman|zira|hazel|heera|veena/.test(name)) score += 5;
+    if (/espeak|festival|compact|robot/.test(name)) score -= 60;
+    return score;
+  }
+
+  function pickBestBrowserVoice(voices, targetLang) {
+    var best = null;
+    var bestScore = -499;
+    for (var i = 0; i < voices.length; i++) {
+      var sc = scoreBrowserVoice(voices[i], targetLang);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = voices[i];
+      }
+    }
+    return best;
+  }
+
+  function stopSpeaking() {
+    state.speechGen = (state.speechGen || 0) + 1;
+    try {
+      if (state.ttsAudio) {
+        state.ttsAudio.onplay = null;
+        state.ttsAudio.onended = null;
+        state.ttsAudio.onerror = null;
+        state.ttsAudio.pause();
+      }
+    } catch (e) {}
+    try {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+    } catch (e) {}
+    if (!state.listening && !state.busy && state.mood === "speaking") {
+      setMood("idle");
+    }
+  }
+
+  function speakBrowserFallback(clean, targetLang, finish, gen) {
+    if (gen !== state.speechGen || !window.speechSynthesis) {
+      finish();
       return;
     }
     try {
-      stopSpeaking();
-      var utter = new SpeechSynthesisUtterance(String(text).replace(/[^\S\r\n]+/g, " ").trim().slice(0, 500));
-      var targetLang = (lang && lang !== "auto") ? lang : (state.lastLang || navigator.language || "en-US");
+      var utter = new SpeechSynthesisUtterance(clean);
       utter.lang = targetLang;
       var voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
       if (voices && voices.length) {
-        var low = targetLang.toLowerCase();
-        var prefix = low.split("-")[0];
-        var exact = voices.filter(function (v) { return v.lang && v.lang.toLowerCase() === low; })[0];
-        var pref = voices.filter(function (v) { return v.lang && v.lang.toLowerCase().indexOf(prefix) === 0; })[0];
-        if (exact) utter.voice = exact;
-        else if (pref) utter.voice = pref;
+        var best = pickBestBrowserVoice(voices, targetLang);
+        if (best) utter.voice = best;
       }
-      utter.rate = state.cfg.persona === "calm" ? 0.94 : (state.cfg.persona === "energetic" ? 1.05 : 1.0);
-      utter.pitch = 1.02;
+      utter.rate = state.cfg.persona === "calm" ? 0.96 : (state.cfg.persona === "energetic" ? 1.04 : 1.0);
+      utter.pitch = 1.0;
       utter.onstart = function () {
-        if (!state.listening && !state.busy) setMood("speaking");
+        if (gen === state.speechGen && !state.listening && !state.busy) setMood("speaking");
       };
-      var finished = false;
-      var finish = function () {
-        if (finished) return;
-        finished = true;
-        if (!state.listening && !state.busy && state.mood === "speaking") {
-          setMood("idle");
-        }
-        if (typeof onDone === "function") onDone();
-      };
-      utter.onend = finish;
-      utter.onerror = finish;
+      utter.onend = function () { if (gen === state.speechGen) finish(); };
+      utter.onerror = function () { if (gen === state.speechGen) finish(); };
       window.speechSynthesis.speak(utter);
     } catch (e) {
-      if (typeof onDone === "function") onDone();
+      finish();
     }
+  }
+
+  function playAudioUrl(url, gen, finish, onFail) {
+    try {
+      if (typeof Audio !== "function") {
+        onFail();
+        return;
+      }
+      if (!state.ttsAudio) state.ttsAudio = new Audio();
+      var audio = state.ttsAudio;
+      audio.muted = false;
+      audio.src = url;
+      audio.onplay = function () {
+        if (gen === state.speechGen && !state.listening && !state.busy) setMood("speaking");
+      };
+      audio.onended = function () { if (gen === state.speechGen) finish(); };
+      audio.onerror = function () { if (gen === state.speechGen) onFail(); };
+      var playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(function () {
+          if (gen === state.speechGen) onFail();
+        });
+      }
+    } catch (e) {
+      onFail();
+    }
+  }
+
+  function speakText(text, lang, onDone, opts) {
+    opts = opts || {};
+    var clean = cleanSpeechText(text);
+    if ((!state.cfg.speakReplies && !opts.force) || !clean) {
+      if (typeof onDone === "function") onDone();
+      return;
+    }
+    stopSpeaking();
+    var gen = state.speechGen;
+    var targetLang = (lang && lang !== "auto") ? lang : (state.lastLang || navigator.language || "en-US");
+    var finished = false;
+    var finish = function () {
+      if (finished) return;
+      finished = true;
+      if (gen === state.speechGen && !state.listening && !state.busy && state.mood === "speaking") {
+        setMood("idle");
+      }
+      if (typeof onDone === "function") onDone();
+    };
+
+    var useNatural = (opts.engine || state.cfg.voiceEngine) === "natural" &&
+      safeCtx().signedIn &&
+      typeof state.callbacks.sendTtsRequest === "function";
+
+    if (!useNatural) {
+      speakBrowserFallback(clean, targetLang, finish, gen);
+      return;
+    }
+
+    var voiceName = opts.voiceName || state.cfg.voiceName || "Kore";
+    var cacheLang = (lang && lang !== "auto") ? lang : (state.lastLang || "auto");
+    var cacheKey = voiceName + "|" + state.cfg.persona + "|" + cacheLang + "|" + clean;
+    var cachedUrl = getCachedTtsUrl(cacheKey);
+    if (cachedUrl) {
+      playAudioUrl(cachedUrl, gen, finish, function () {
+        speakBrowserFallback(clean, targetLang, finish, gen);
+      });
+      return;
+    }
+
+    Promise.resolve(state.callbacks.sendTtsRequest({
+      text: clean,
+      voiceName: voiceName,
+      persona: state.cfg.persona,
+      language: cacheLang
+    })).then(function (res) {
+      if (gen !== state.speechGen) return;
+      if (!res || !res.audioBase64) {
+        speakBrowserFallback(clean, targetLang, finish, gen);
+        return;
+      }
+      var url = audioPayloadToBlobUrl(res.audioBase64, res.mimeType || "audio/wav", res.sampleRate);
+      putCachedTtsUrl(cacheKey, url);
+      playAudioUrl(url, gen, finish, function () {
+        speakBrowserFallback(clean, targetLang, finish, gen);
+      });
+    }).catch(function () {
+      if (gen !== state.speechGen) return;
+      speakBrowserFallback(clean, targetLang, finish, gen);
+    });
   }
 
   function celebrate(title, message, opts) {
@@ -1158,6 +1404,7 @@
     }
     clearHandsFreeTimer();
     stopSpeaking();
+    unlockAudio();
     if (source === "dock") {
       state.open = true;
       state.cfg.minimized = false;
@@ -1343,10 +1590,13 @@
     var head = el("div", "coach-reply-hd");
     head.appendChild(el("span", "coach-reply-tag", state.lastReplyMeta || state.cfg.name));
     if (state.lastLang) head.appendChild(el("span", "coach-lang-pill", state.lastLang));
-    if (window.speechSynthesis && !state.lastReplyErr && !state.busy) {
+    if ((window.speechSynthesis || typeof state.callbacks.sendTtsRequest === "function") && !state.lastReplyErr && !state.busy) {
       var sp = el("button", "coach-mini-btn", "Speak");
       sp.type = "button";
-      sp.addEventListener("click", function () { speakText(state.lastReply, state.lastLang || state.cfg.voiceLang); });
+      sp.addEventListener("click", function () {
+        unlockAudio();
+        speakText(state.lastReply, state.lastLang || state.cfg.voiceLang, null, { force: true });
+      });
       head.appendChild(sp);
     }
     box.appendChild(head);
@@ -1469,6 +1719,29 @@
     langWrap.appendChild(lbl);
     langWrap.appendChild(sel);
     body.appendChild(langWrap);
+
+    if (state.cfg.voiceEngine === "natural") {
+      var vWrap = el("div", "coach-lang-row");
+      var vLbl = el("label", "coach-lbl", "AI voice (human-like)");
+      vLbl.htmlFor = "coach-voice-sel";
+      var vSel = el("select", "coach-select");
+      vSel.id = "coach-voice-sel";
+      COACH_VOICES.forEach(function (v) {
+        var o = el("option", "", v.label);
+        o.value = v.id;
+        if (state.cfg.voiceName === v.id) o.selected = true;
+        vSel.appendChild(o);
+      });
+      vSel.addEventListener("change", function () {
+        state.cfg.voiceName = vSel.value;
+        persistCfg();
+        unlockAudio();
+        speakText("Hi! I'm " + state.cfg.name + ", ready whenever you are.", state.cfg.voiceLang, null, { force: true });
+      });
+      vWrap.appendChild(vLbl);
+      vWrap.appendChild(vSel);
+      body.appendChild(vWrap);
+    }
 
     var orbBox = el("div", "coach-voice-box" + (state.listening ? " is-listening" : ""));
     var micBtn = el("button", "coach-mic-big" + (state.listening ? " is-listening" : ""));
@@ -1800,6 +2073,7 @@
       getCfg: options.getCfg || null,
       saveCfg: options.saveCfg || null,
       sendRequest: options.sendRequest || null,
+      sendTtsRequest: options.sendTtsRequest || null,
       onOperations: options.onOperations || null,
       onNavigate: options.onNavigate || null,
       onStartFocus: options.onStartFocus || null,
@@ -1839,6 +2113,7 @@
     clearHandsFreeTimer();
     stopListening(true);
     stopSpeaking();
+    clearTtsCache();
     if (state.moodTimer) { clearTimeout(state.moodTimer); state.moodTimer = null; }
     if (state.bubbleTimer) { clearTimeout(state.bubbleTimer); state.bubbleTimer = null; }
     state.cfg = cloneDefaults();
@@ -1964,6 +2239,45 @@
     lRow.appendChild(lSel);
     box.appendChild(lRow);
 
+    var engRow = el("div", "set-group");
+    engRow.appendChild(el("span", "set-lbl", "Voice engine"));
+    var engTabs = el("div", "ch-tabs");
+    [["natural", "Natural AI (human-like)"], ["browser", "Browser (instant)"]].forEach(function (pair) {
+      var b = el("button", "ch-t" + (state.cfg.voiceEngine === pair[0] ? " on" : ""), pair[1]);
+      b.type = "button";
+      b.setAttribute("aria-pressed", state.cfg.voiceEngine === pair[0] ? "true" : "false");
+      b.addEventListener("click", function () {
+        state.cfg.voiceEngine = pair[0];
+        persistCfg();
+        Array.prototype.forEach.call(engTabs.children, function (ch, idx) {
+          var key = ["natural", "browser"][idx];
+          ch.classList.toggle("on", key === pair[0]);
+          ch.setAttribute("aria-pressed", key === pair[0] ? "true" : "false");
+        });
+        vRow.hidden = pair[0] !== "natural";
+      });
+      engTabs.appendChild(b);
+    });
+    engRow.appendChild(engTabs);
+    box.appendChild(engRow);
+
+    var vRow = el("div", "set-group coach-set-inline");
+    vRow.hidden = state.cfg.voiceEngine !== "natural";
+    vRow.appendChild(el("span", "set-lbl", "AI voice"));
+    var vSel = el("select", "coach-select");
+    COACH_VOICES.forEach(function (v) {
+      var o = el("option", "", v.label);
+      o.value = v.id;
+      if (state.cfg.voiceName === v.id) o.selected = true;
+      vSel.appendChild(o);
+    });
+    vSel.addEventListener("change", function () {
+      state.cfg.voiceName = vSel.value;
+      persistCfg();
+    });
+    vRow.appendChild(vSel);
+    box.appendChild(vRow);
+
     var tWrap = el("div", "coach-set-togs");
     function addSetTog(label, val, cb) {
       var lb = el("label", "coach-tog");
@@ -1986,6 +2300,7 @@
     testBtn.type = "button";
     testBtn.style.marginTop = "10px";
     testBtn.addEventListener("click", function () {
+      unlockAudio();
       celebrate("You're Awesome!", "Hi! I'm " + state.cfg.name + ". I'll cheer on every task you finish and understand your voice in any language!", { big: true, speak: true });
     });
     box.appendChild(testBtn);
@@ -2002,6 +2317,8 @@
     defaultCfg: cloneDefaults,
     toggleVoice: startListening,
     stopVoice: stopListening,
+    speak: function (text, lang, onDone) { unlockAudio(); return speakText(text, lang, onDone, { force: true }); },
+    stopSpeaking: stopSpeaking,
     celebrateTaskComplete: celebrateTaskComplete,
     celebrateSubtaskComplete: celebrateSubtaskComplete,
     celebrateFocusComplete: celebrateFocusComplete,
@@ -2018,7 +2335,8 @@
       renderRoot();
     },
     isListening: function () { return state.listening; },
-    VOICE_LANGS: VOICE_LANGS
+    VOICE_LANGS: VOICE_LANGS,
+    COACH_VOICES: COACH_VOICES
   };
 
   root.TaskMatrixCoach = api;

@@ -144,6 +144,19 @@ globalThis.fetch = async (url, init) => {
   }
   if (u.includes("generativelanguage.googleapis.com")) {
     lastGeminiReq = JSON.parse(init.body);
+    if (mockMode === "tts_404_lite_then_flash") {
+      if (u.includes("gemini-3.8-flash-lite-tts")) {
+        return new Response(JSON.stringify({ error: { message: "not found" } }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/wav", data: "UklGRg==" } }] } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (mockMode === "tts_pcm") {
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/l16;codec=pcm;rate=24000", data: "AAAA" } }] } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     if (mockMode === "tts_bad_mime") {
       return new Response(JSON.stringify({
         candidates: [{ content: { parts: [{ inlineData: { mimeType: "text/html", data: "UklGRg==" } }] } }]
@@ -456,15 +469,78 @@ mockMode = "copilot";
   assert.equal(resArr.status, 400);
 }
 
-// Daily AI quota: both endpoints stop before calling Gemini
+// Copilot natural AI voice (mode: "tts")
+mockMode = "tts";
+{
+  const res = await authedPost(onCopilotPost, {
+    mode: "tts",
+    text: "Great job finishing that task!",
+    voiceName: "EvilVoice",
+    persona: "energetic",
+    language: "auto"
+  });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.mimeType, "audio/wav");
+  assert.equal(j.voiceName, "Kore", "Disallowed voiceName must fall back to Kore");
+  assert.equal(j.model, "gemini-3.8-flash-lite-tts");
+  assert.equal(lastGeminiReq.contents[0].parts[0].text, "Great job finishing that task!");
+  assert.ok(lastGeminiReq.contents[0].parts[0].speechMetadata.style.includes("upbeat"));
+  assert.equal(lastGeminiReq.generationConfig.speechConfig.languageCode, undefined, "auto language must omit languageCode");
+  assert.equal(lastGeminiReq.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Kore");
+}
+{
+  const res = await authedPost(onCopilotPost, {
+    mode: "tts",
+    text: "बहुत बढ़िया काम!",
+    voiceName: "Aoede",
+    persona: "calm",
+    language: "hi-IN"
+  });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.voiceName, "Aoede");
+  assert.equal(lastGeminiReq.generationConfig.speechConfig.languageCode, "hi-IN");
+}
+mockMode = "tts_404_lite_then_flash";
+{
+  const res = await authedPost(onCopilotPost, { mode: "tts", text: "Hello!" });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).model, "gemini-3.8-flash-tts", "404 on lite TTS must fall back to gemini-3.8-flash-tts");
+}
+mockMode = "tts_pcm";
+{
+  const res = await authedPost(onCopilotPost, { mode: "tts", text: "Hello PCM!" });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.mimeType, "audio/l16");
+  assert.equal(j.sampleRate, 24000);
+}
+mockMode = "tts_bad_mime";
+{
+  const res = await authedPost(onCopilotPost, { mode: "tts", text: "Hello MIME!" });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).mimeType, "audio/wav");
+}
+{
+  const resEmpty = await authedPost(onCopilotPost, { mode: "tts", text: "   " });
+  assert.equal(resEmpty.status, 400);
+  const resLong = await authedPost(onCopilotPost, { mode: "tts", text: "a".repeat(501) });
+  assert.equal(resLong.status, 400);
+}
+
+// Daily AI quota: copilot, tts, and notebook stop before calling Gemini
 mockQuotaAllowed = false;
 for (const [fn, body] of [
   [onCopilotPost, { prompt: "hi" }],
+  [onCopilotPost, { mode: "tts", text: "hi" }],
   [onNotebookPost, { action: "ask", question: "q", sources: [{ id: "s1", title: "t", content: "c" }] }]
 ]) {
   const res = await authedPost(fn, body);
   assert.equal(res.status, 429, "Over-quota request must return 429");
-  assert.match((await res.json()).error, /today's AI limit/);
+  const j = await res.json();
+  assert.match(j.error, /today's AI limit/);
+  if (body.mode === "tts") assert.equal(j.fallback, true);
 }
 mockQuotaAllowed = true;
 
@@ -475,14 +551,19 @@ console.log("PASS API security, SSRF, streaming limits, sanitizers, TTS & copilo
 const coach = require(path.join(root, "coach.js"));
 const notebook = require(path.join(root, "notebook.js"));
 assert.ok(coach.VOICE_LANGS.length >= 30);
+assert.ok(coach.COACH_VOICES.length >= 7);
 const dirtyCoach = coach.normCfg({
   name: "Maya\x00\x07",
   voiceLang: "bad lang; DROP TABLE",
+  voiceEngine: "robot_hack",
+  voiceName: "EvilVoice",
   celebratedMilestones: { valid_key: true, constructor: true, prototype: true },
   unlockedBadges: JSON.parse('{"__proto__":true,"constructor":true,"first_step":true}')
 });
 assert.equal(dirtyCoach.name, "Maya");
 assert.equal(dirtyCoach.voiceLang, "auto");
+assert.equal(dirtyCoach.voiceEngine, "natural");
+assert.equal(dirtyCoach.voiceName, "Kore");
 assert.equal(Object.prototype.hasOwnProperty.call(dirtyCoach.unlockedBadges, "__proto__"), false);
 assert.equal(Object.prototype.hasOwnProperty.call(dirtyCoach.unlockedBadges, "constructor"), false);
 assert.equal(Object.prototype.hasOwnProperty.call(dirtyCoach.celebratedMilestones, "constructor"), false);

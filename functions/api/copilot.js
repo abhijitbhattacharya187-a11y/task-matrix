@@ -69,13 +69,50 @@ const MAX_PROMPT_CHARS = 4000;
 const MAX_OPERATIONS = 20;
 const RATE_LIMIT_WINDOW = 60000; // 1 minute
 const MAX_REQUESTS_PER_MINUTE = 20;
+const MAX_TTS_PER_MINUTE = 15;
+const MAX_TTS_TEXT_CHARS = 500;
+const MAX_TTS_AUDIO_BASE64_CHARS = 6_000_000;
+const TTS_TIMEOUT_MS = 20000;
 const requestCounts = new Map();
+const ttsRequestCounts = new Map();
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const DEFAULT_COACH_TTS_MODEL = "gemini-3.8-flash-lite-tts";
+const FALLBACK_COACH_TTS_MODEL = "gemini-3.8-flash-tts";
+const ALLOWED_TTS_VOICES = new Set(["Kore", "Aoede", "Leda", "Zephyr", "Puck", "Charon", "Orus"]);
+const SAFE_OUTPUT_AUDIO_MIMES = new Set(["audio/wav", "audio/x-wav", "audio/mpeg", "audio/ogg", "audio/webm", "audio/mp4", "audio/l16", "audio/pcm"]);
 
 function getGeminiUrl(env) {
   const raw = String((env && env.GEMINI_MODEL) || "").trim();
   const model = MODEL_RE.test(raw) ? raw : DEFAULT_GEMINI_MODEL;
   return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
+
+function getCoachTtsModel(env, useFallback = false) {
+  if (useFallback) return FALLBACK_COACH_TTS_MODEL;
+  const raw = String((env && (env.GEMINI_COACH_TTS_MODEL || env.GEMINI_TTS_MODEL)) || "").trim();
+  return MODEL_RE.test(raw) ? raw : DEFAULT_COACH_TTS_MODEL;
+}
+
+function getCoachTtsUrl(model) {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
+
+function personaSpeechStyle(persona) {
+  if (persona === "energetic") {
+    return "warm, upbeat, enthusiastic, friendly, natural human conversational tone with a genuine smile and lively pacing";
+  }
+  if (persona === "calm") {
+    return "calm, gentle, soothing, reassuring, natural human conversational tone with relaxed pacing";
+  }
+  return "warm, caring, friendly, natural human conversational tone, like a supportive friend speaking naturally";
+}
+
+function parseSampleRate(rawMimeHeader) {
+  const m = /rate=(\d{4,6})/i.exec(String(rawMimeHeader || ""));
+  if (!m) return 24000;
+  const parsed = Number(m[1]);
+  if (!Number.isFinite(parsed)) return 24000;
+  return Math.min(48000, Math.max(8000, Math.round(parsed)));
 }
 
 // Keep nullable scalar fields free of `enum` for maximum Gemini responseSchema compatibility;
@@ -316,32 +353,36 @@ async function readBoundedBody(request, maxBytes) {
   return { tooLarge: false, text: new TextDecoder("utf-8", { fatal: false }).decode(merged) };
 }
 
-function checkRateLimit(key, now = Date.now()) {
-  if (requestCounts.size >= MAX_RATE_BUCKETS && !requestCounts.has(key)) {
-    for (const [k, entry] of requestCounts) {
-      if (now >= entry.resetAt) requestCounts.delete(k);
+function checkBucket(map, key, maxPerMin, now = Date.now()) {
+  if (map.size >= MAX_RATE_BUCKETS && !map.has(key)) {
+    for (const [k, entry] of map) {
+      if (now >= entry.resetAt) map.delete(k);
     }
-    while (requestCounts.size >= MAX_RATE_BUCKETS) {
-      const oldest = requestCounts.keys().next().value;
+    while (map.size >= MAX_RATE_BUCKETS) {
+      const oldest = map.keys().next().value;
       if (oldest === undefined) break;
-      requestCounts.delete(oldest);
+      map.delete(oldest);
     }
   }
-  let entry = requestCounts.get(key);
+  let entry = map.get(key);
   if (!entry || now >= entry.resetAt) {
     entry = { count: 0, resetAt: now + RATE_LIMIT_WINDOW };
-    requestCounts.set(key, entry);
+    map.set(key, entry);
   }
-  if (entry.count >= MAX_REQUESTS_PER_MINUTE) {
+  if (entry.count >= maxPerMin) {
     const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
     return { allowed: false, remaining: 0, retryAfterSec };
   }
   entry.count += 1;
   return {
     allowed: true,
-    remaining: Math.max(0, MAX_REQUESTS_PER_MINUTE - entry.count),
+    remaining: Math.max(0, maxPerMin - entry.count),
     retryAfterSec: 0
   };
+}
+
+function checkRateLimit(key, now = Date.now()) {
+  return checkBucket(requestCounts, key, MAX_REQUESTS_PER_MINUTE, now);
 }
 
 function sanitizeTaskList(rawList, maxItems = 120) {
@@ -607,6 +648,140 @@ function sanitizeModelOutput(parsed, taskContext) {
   return { action, reply, transcript, detected_language, tasks, operations, priority_task_ids };
 }
 
+async function handleCoachTts({ env, body, user, supabaseUrl, supabaseAnonKey, accessToken, geminiApiKey }) {
+  const ttsLimit = checkBucket(ttsRequestCounts, user.id, MAX_TTS_PER_MINUTE);
+  const ttsRateHeaders = {
+    "X-RateLimit-Limit": String(MAX_TTS_PER_MINUTE),
+    "X-RateLimit-Remaining": String(ttsLimit.remaining)
+  };
+  if (!ttsLimit.allowed) {
+    return jsonResponse(
+      { error: "Too many voice synthesis requests. Switching to browser voice.", fallback: true },
+      429,
+      { ...ttsRateHeaders, "Retry-After": String(ttsLimit.retryAfterSec) }
+    );
+  }
+
+  const text = cleanText(body.text, MAX_TTS_TEXT_CHARS + 1);
+  if (!text) {
+    return jsonResponse({ error: "No text provided for speech synthesis." }, 400, ttsRateHeaders);
+  }
+  if (text.length > MAX_TTS_TEXT_CHARS) {
+    return jsonResponse({ error: `Speech text is too long (max ${MAX_TTS_TEXT_CHARS} characters).` }, 400, ttsRateHeaders);
+  }
+
+  const rawVoice = typeof body.voiceName === "string" ? body.voiceName.trim() : "";
+  const voiceName = ALLOWED_TTS_VOICES.has(rawVoice) ? rawVoice : "Kore";
+  const persona = ["supportive", "energetic", "calm"].includes(body.persona) ? body.persona : "supportive";
+  const rawLang = typeof body.language === "string" ? body.language.trim() : "";
+  const languageCode = rawLang && rawLang !== "auto" && LANG_RE.test(rawLang) ? rawLang : "";
+
+  const quota = await consumeDailyAiQuota(supabaseUrl, supabaseAnonKey, accessToken);
+  if (quota === "exceeded") {
+    return jsonResponse({ error: "You've reached today's AI limit. Switching to browser voice.", fallback: true }, 429, ttsRateHeaders);
+  }
+  if (quota === "unavailable") {
+    return jsonResponse({ error: "Could not check your AI limit. Switching to browser voice.", fallback: true }, 503, ttsRateHeaders);
+  }
+
+  const speechConfig = {
+    voiceConfig: {
+      prebuiltVoiceConfig: { voiceName }
+    }
+  };
+  if (languageCode) speechConfig.languageCode = languageCode;
+
+  const reqPayload = JSON.stringify({
+    contents: [{
+      role: "user",
+      parts: [{
+        text,
+        speechMetadata: { style: personaSpeechStyle(persona) }
+      }]
+    }],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig
+    }
+  });
+
+  const primaryModel = getCoachTtsModel(env, false);
+  const modelsToTry = primaryModel === FALLBACK_COACH_TTS_MODEL
+    ? [primaryModel]
+    : [primaryModel, FALLBACK_COACH_TTS_MODEL];
+
+  let ttsRes = null;
+  let usedModel = primaryModel;
+  for (let i = 0; i < modelsToTry.length; i++) {
+    usedModel = modelsToTry[i];
+    try {
+      ttsRes = await fetchWithTimeout(
+        getCoachTtsUrl(usedModel),
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": geminiApiKey
+          },
+          body: reqPayload
+        },
+        TTS_TIMEOUT_MS
+      );
+    } catch (err) {
+      if (typeof console !== "undefined" && console.warn) {
+        console.warn(JSON.stringify({ level: "warn", route: "/api/copilot", event: "coach_tts_network_error", timeout: isTimeoutError(err) }));
+      }
+      return jsonResponse(
+        { error: "Natural voice timed out. Switching to browser voice.", fallback: true },
+        isTimeoutError(err) ? 504 : 502,
+        ttsRateHeaders
+      );
+    }
+    if (ttsRes.status === 404 && i < modelsToTry.length - 1) {
+      continue;
+    }
+    break;
+  }
+
+  const ttsJson = await ttsRes.json().catch(() => null);
+  if (!ttsRes.ok) {
+    if (typeof console !== "undefined" && console.warn) {
+      console.warn(JSON.stringify({ level: "warn", route: "/api/copilot", event: "coach_tts_api_error", status: ttsRes.status }));
+    }
+    return jsonResponse(
+      { error: "Natural AI voice is temporarily unavailable. Switching to browser voice.", fallback: true },
+      ttsRes.status === 429 ? 429 : 502,
+      ttsRateHeaders
+    );
+  }
+
+  const outParts = ttsJson?.candidates?.[0]?.content?.parts || [];
+  const audioPart = outParts.find((p) => p && p.inlineData && p.inlineData.data);
+  if (!audioPart) {
+    return jsonResponse({ error: "No audio returned by Gemini TTS.", fallback: true }, 502, ttsRateHeaders);
+  }
+
+  const rawMimeHeader = String(audioPart.inlineData.mimeType || "audio/wav");
+  const baseMime = rawMimeHeader.split(";")[0].trim().toLowerCase();
+  const safeMime = SAFE_OUTPUT_AUDIO_MIMES.has(baseMime) ? baseMime : "audio/wav";
+  const audioData = String(audioPart.inlineData.data);
+  if (audioData.length > MAX_TTS_AUDIO_BASE64_CHARS) {
+    return jsonResponse({ error: "Generated voice clip was too large.", fallback: true }, 502, ttsRateHeaders);
+  }
+
+  return jsonResponse(
+    {
+      mimeType: safeMime,
+      sampleRate: parseSampleRate(rawMimeHeader),
+      voiceName,
+      model: usedModel,
+      audioBase64: audioData
+    },
+    200,
+    ttsRateHeaders
+  );
+}
+
 export async function onRequestPost(context) {
   const { request, env } = context;
 
@@ -662,6 +837,45 @@ export async function onRequestPost(context) {
     );
   }
 
+  const contentType = (request.headers.get("Content-Type") || "").toLowerCase();
+  if (!contentType.includes("application/json")) {
+    return jsonResponse({ error: "Content-Type must be application/json." }, 415);
+  }
+
+  const contentLength = Number(request.headers.get("Content-Length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_AUDIO_BODY_BYTES) {
+    return jsonResponse({ error: "Request payload is too large (keep voice clips under 25 seconds)." }, 413);
+  }
+
+  let bodyRead;
+  try {
+    bodyRead = await readBoundedBody(request, MAX_AUDIO_BODY_BYTES);
+  } catch {
+    return jsonResponse({ error: "Could not read request body." }, 400);
+  }
+  if (bodyRead.tooLarge) {
+    return jsonResponse({ error: "Request payload is too large (keep voice clips under 25 seconds)." }, 413);
+  }
+  const rawBody = bodyRead.text;
+  const rawBytes = utf8ByteLength(rawBody);
+
+  let body;
+  try {
+    body = JSON.parse(rawBody);
+  } catch {
+    return jsonResponse({ error: "Invalid JSON request body." }, 400);
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return jsonResponse({ error: "Request body must be a JSON object." }, 400);
+  }
+
+  if (body.mode === "tts") {
+    if (rawBytes > MAX_TEXT_BODY_BYTES) {
+      return jsonResponse({ error: "Request payload is too large." }, 413);
+    }
+    return handleCoachTts({ env, body, user, supabaseUrl, supabaseAnonKey, accessToken, geminiApiKey });
+  }
+
   // Enforce per-user rate limit (best-effort per Worker isolate) before spending Gemini quota.
   const limit = checkRateLimit(user.id);
   const rateHeaders = {
@@ -674,38 +888,6 @@ export async function onRequestPost(context) {
       429,
       { ...rateHeaders, "Retry-After": String(limit.retryAfterSec) }
     );
-  }
-
-  const contentType = (request.headers.get("Content-Type") || "").toLowerCase();
-  if (!contentType.includes("application/json")) {
-    return jsonResponse({ error: "Content-Type must be application/json." }, 415, rateHeaders);
-  }
-
-  const contentLength = Number(request.headers.get("Content-Length") || 0);
-  if (Number.isFinite(contentLength) && contentLength > MAX_AUDIO_BODY_BYTES) {
-    return jsonResponse({ error: "Request payload is too large (keep voice clips under 25 seconds)." }, 413, rateHeaders);
-  }
-
-  let bodyRead;
-  try {
-    bodyRead = await readBoundedBody(request, MAX_AUDIO_BODY_BYTES);
-  } catch {
-    return jsonResponse({ error: "Could not read request body." }, 400, rateHeaders);
-  }
-  if (bodyRead.tooLarge) {
-    return jsonResponse({ error: "Request payload is too large (keep voice clips under 25 seconds)." }, 413, rateHeaders);
-  }
-  const rawBody = bodyRead.text;
-  const rawBytes = utf8ByteLength(rawBody);
-
-  let body;
-  try {
-    body = JSON.parse(rawBody);
-  } catch {
-    return jsonResponse({ error: "Invalid JSON request body." }, 400, rateHeaders);
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return jsonResponse({ error: "Request body must be a JSON object." }, 400, rateHeaders);
   }
 
   let audioPart = null;
