@@ -89,6 +89,14 @@ function showCopilotBanner(opts){
     });
     uRow.appendChild(ub);body.appendChild(uRow);
   }
+  if(opts.kind==="success"&&opts.reply&&window.TaskMatrixCoach&&typeof TaskMatrixCoach.speak==="function"){
+    var spRow=el("div","copilot-picks");
+    var spBtn=el("button","coach-btn-soft","Speak reply");
+    spBtn.type="button";
+    spBtn.addEventListener("click",function(){TaskMatrixCoach.speak(opts.reply,opts.lang||"auto");});
+    spRow.appendChild(spBtn);
+    body.appendChild(spRow);
+  }
   if(copilotCloseTimer){clearTimeout(copilotCloseTimer);copilotCloseTimer=null;}
   b.classList.remove("is-closing");
   if(b.hidden){
@@ -423,6 +431,21 @@ function sendCopilotOrCoachRequest(opts){
   if(opts.audio)payload.audio=opts.audio;
   return callWithAuthRefresh("/api/copilot",payload,35000,"AI Copilot");
 }
+function sendCoachTtsRequest(opts){
+  opts=opts||{};
+  if(!currentUser||!window.TaskMatrixDB||!TaskMatrixDB.isConfigured()){
+    var e=new Error("Sign in required for AI voice.");
+    e.userSafe=true;e.fallback=true;return Promise.reject(e);
+  }
+  var payload={
+    mode:"tts",
+    text:String(opts.text||"").slice(0,500),
+    voiceName:opts.voiceName||((coachCfg&&coachCfg.voiceName)||"Kore"),
+    persona:opts.persona||((coachCfg&&coachCfg.persona)||"supportive"),
+    language:(opts.language&&opts.language!=="auto")?opts.language:""
+  };
+  return callWithAuthRefresh("/api/copilot",payload,25000,"AI Voice");
+}
 function sendNotebookRequest(payload){
   if(!currentUser){
     var ae=new Error("Please sign in to use Gemini Notebook Studio.");
@@ -492,7 +515,7 @@ function runCopilot(rawPrompt){
       :(data.action==="task_breakdown"?"Task breakdown"
       :(data.action==="voice_command"?"Command executed"
       :(data.action==="coach_guidance"?((coachCfg&&coachCfg.name)||"Coach"):"Brain dump")));
-    showCopilotBanner({kind:"success",tag:tag,meta:meta,reply:data.reply,picks:picks,undo:undoFn,confirmAction:confirmAction});
+    showCopilotBanner({kind:"success",tag:tag,meta:meta,reply:data.reply,lang:data.detected_language||"auto",picks:picks,undo:undoFn,confirmAction:confirmAction});
   }).catch(function(err){
     setCopilotLoading(false);
     showCopilotBanner({kind:"error",tag:"Copilot error",reply:uiErr(err,"Could not reach AI Copilot right now.")});

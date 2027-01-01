@@ -365,6 +365,7 @@ function showAppShell(user){
     getCfg:function(){return coachCfg;},
     saveCfg:function(next){coachCfg=next;sv(COK,coachCfg);},
     sendRequest:sendCopilotOrCoachRequest,
+    sendTtsRequest:sendCoachTtsRequest,
     onOperations:executeCoachOperations,
     onNavigate:navigateFromCoach,
     onStartFocus:startFocusFromCoach,
