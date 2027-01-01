@@ -31,8 +31,9 @@ function setSync(m,showRetry){
   n.innerHTML="";
   if(!m)return;
   var w=el("span","cloud-st");
-  w.appendChild(document.createTextNode(" · "+m));
+  w.appendChild(document.createTextNode(m));
   if(showRetry&&window.TaskMatrixDB&&currentUser){
+    w.appendChild(document.createTextNode(" \u00b7 "));
     var rb=el("button","cloud-retry","Retry");rb.type="button";
     rb.addEventListener("click",function(){TaskMatrixDB.flushOutbox(currentUser.id);});
     w.appendChild(rb);

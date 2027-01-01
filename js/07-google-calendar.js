@@ -84,19 +84,13 @@ function gcalStatusInfo(){
   return {cls:"",text:"Google Calendar not connected"};
 }
 function updateSyncIndicator(){
-  if(!currentUser)return;
-  var parts=[currentUser.email];
+  if(!currentUser){setSync("",false);return;}
   var dbSt=window.TaskMatrixDB?TaskMatrixDB.getSyncState():null;
-  var showRetry=false;
-  if(dbSt){
-    if(dbSt.status==="syncing"){parts.push("Syncing\u2026");}
-    else if(dbSt.status==="offline"){parts.push("Offline"+(dbSt.pending?" ("+dbSt.pending+" queued)":""));showRetry=dbSt.pending>0;}
-    else if(dbSt.status==="error"){parts.push(dbSt.error||"Couldn't sync");showRetry=true;}
-    else if(dbSt.status==="saved"){parts.push("Saved to cloud");}
+  if(dbSt&&dbSt.status==="error"){
+    setSync("Sync failed",true);
+    return;
   }
-  var info=gcalStatusInfo();
-  if(gcalConnected()||gcalCfg.wasConnected){parts.push(info.text);}
-  setSync(parts.join(" \u00b7 "),showRetry);
+  setSync("",false);
 }
 function renderCalSyncBar(){
   var bar=el("div","cal-gcal"),info=gcalStatusInfo();
