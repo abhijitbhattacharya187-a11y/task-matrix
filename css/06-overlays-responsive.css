@@ -335,3 +335,19 @@
 }
 
 section[data-sec]:not([hidden]) { view-transition-name: tm-view; }
+
+/* UI polish */
+.app{overflow:clip}
+.main{background:var(--bg)}
+.grid .box{background:var(--card);border:1px solid color-mix(in srgb,var(--k) 28%,var(--line));border-top:4px solid var(--k);box-shadow:var(--sh1);opacity:1}
+.grid .box.q-imp-long{background:color-mix(in srgb,var(--k) 7%,var(--card))}
+.full .list li{gap:8px;padding:12px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--k)}
+.full .list li>input[type=checkbox]{width:22px;height:22px}
+.full .list li>span{flex:1 1 calc(100% - 78px);font-size:1.05rem;font-weight:600}
+.full .list li>button:not(.tg){order:1;width:32px;height:32px;padding:0}
+.full .list li>.tg,.full .list li>input[type=date],.full .list li>select{order:2;min-height:36px;border-radius:999px}
+.full .list li>.tg{border:0;background:var(--card-2);color:var(--text)}
+.full .list li>.tg:not(.nb-task-btn){margin-left:30px}
+.full .list li>.subs{order:3}
+@media (min-width:761px){.full{height:auto;min-height:min(480px,calc(100dvh - 36px))}}
+@media (min-width:761px) and (max-width:900px){.side{width:204px}.main{padding-left:18px;padding-right:18px}}
