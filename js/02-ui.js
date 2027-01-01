@@ -1,6 +1,16 @@
 function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;}
 function qOf(id){return Q.filter(function(x){return x.id===id;})[0];}
-function byQ(id){return tasks.filter(function(t){return t.q===id;}).sort(function(a,b){return (a.done?1:0)-(b.done?1:0);});}
+function byQ(id){
+  return tasks.filter(function(t){return t.q===id;}).sort(function(a,b){
+    if(!!a.done!==!!b.done)return a.done?1:-1;
+    if(!a.done){
+      var ad=isRealDateStr(a.due)?a.due:"9999-12-31",bd=isRealDateStr(b.due)?b.due:"9999-12-31";
+      if(ad!==bd)return ad<bd?-1:1;
+      return (a.ts||0)-(b.ts||0);
+    }
+    return String(b.dn||"").localeCompare(String(a.dn||""))||(b.ts||0)-(a.ts||0);
+  });
+}
 function fromHash(){var h=location.hash.slice(1);return qOf(h)?h:null;}
 var lastModalFocus=null,DEFAULT_TITLE=document.title||"Task Matrix | Eisenhower Task Workspace";
 var modalCloseTimers={},backdropTimer=null,copilotCloseTimer=null,justAddedId="",justAddedTimer=null,qMobileFilter="all";

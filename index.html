@@ -185,9 +185,28 @@
   <div class="dash-head">
     <div>
       <h1>Task Matrix</h1>
-      <p class="sub">Prioritize what matters most. Tap any quadrant to add tasks and subtasks.<span id="sync"></span></p>
+      <p class="sub">Prioritize what matters most. Capture a task above or open a quadrant to add subtasks.<span id="sync"></span></p>
     </div>
   </div>
+  <form class="quick-add" id="quick-add-form" autocomplete="off" aria-label="Quick add a task">
+    <div class="quick-add-label">
+      <span class="quick-add-mark" aria-hidden="true">+</span>
+      <span><strong>Quick add</strong><small>Get it onto your board in one step.</small></span>
+    </div>
+    <label class="quick-add-sr" for="quick-add-text">Task name</label>
+    <input class="quick-add-input" id="quick-add-text" type="text" maxlength="120" placeholder="What needs to get done?" required>
+    <label class="quick-add-sr" for="quick-add-quadrant">Choose a quadrant</label>
+    <select class="quick-add-select" id="quick-add-quadrant" aria-label="Choose a quadrant">
+      <option value="imp-long">Do it now</option>
+      <option value="imp-short" selected>Schedule it</option>
+      <option value="low-long">Delegate it</option>
+      <option value="low-short">Eliminate it</option>
+    </select>
+    <label class="quick-add-sr" for="quick-add-due">Optional due date</label>
+    <input class="quick-add-date" id="quick-add-due" type="date" aria-label="Optional due date">
+    <button class="quick-add-submit" type="submit"><span aria-hidden="true">+</span> Add task</button>
+    <div class="quick-add-hint">You can always move it later. Press <kbd>/</kbd> to jump here.</div>
+  </form>
   <div class="copilot" id="copilot" role="region" aria-label="AI Copilot">
     <form class="copilot-form" id="copilot-form">
       <svg class="copilot-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.4L18.2 9l-4.4 1.6L12 15l-1.8-4.4L5.8 9l4.4-1.6z"/><path d="M19 15l.8 1.9L21.7 17.7l-1.9.8L19 20.4l-.8-1.9-1.9-.8 1.9-.8z"/></svg>
