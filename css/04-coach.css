@@ -192,7 +192,7 @@
 .coach-ico-btn {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: 50%;
   border: 0;
   background: transparent;
   color: var(--mute);
@@ -444,7 +444,7 @@
 .coach-badge-ico {
   width: 32px;
   height: 32px;
-  border-radius: 10px;
+  border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;

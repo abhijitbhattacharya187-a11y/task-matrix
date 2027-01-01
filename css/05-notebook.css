@@ -43,8 +43,8 @@
   margin-bottom: 14px;
 }
 .nb-select {
-  padding: 7px 10px;
-  border-radius: var(--r-sm);
+  padding: 7px 14px;
+  border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--text);
@@ -114,7 +114,7 @@
   font-size: 1.1rem;
   line-height: 1;
   padding: 2px 5px;
-  border-radius: 6px;
+  border-radius: 999px;
 }
 .nb-mini-x:hover { color: var(--d); background: color-mix(in srgb, var(--d) 12%, transparent); }
 
@@ -246,7 +246,7 @@
 .nb-src-num {
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  border-radius: 50%;
   background: var(--card);
   color: var(--a);
   font-size: .72rem;
@@ -286,8 +286,8 @@
 .nb-starters { display: flex; flex-direction: column; gap: 7px; padding: 8px 0; }
 .nb-starter-chip {
   text-align: left;
-  padding: 7px 11px;
-  border-radius: 10px;
+  padding: 7px 14px;
+  border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--card-2);
   color: var(--text);

@@ -70,7 +70,7 @@
   top: 4px;
   bottom: 4px;
   width: calc((100% - 12px) / 2);
-  border-radius: 9px;
+  border-radius: 20px;
   background: var(--card);
   box-shadow: var(--sh1);
   pointer-events: none;

@@ -36,7 +36,7 @@
 
 /* Fixed .addrow: ONLY .add-ico is fixed 42px square! */
 .addrow { display: flex; align-items: center; gap: 8px; margin: 14px 0 16px; flex-wrap: wrap; min-width: 0; }
-.addrow input { flex: 1 1 200px; min-width: 0; height: 42px; font-size: 15px; border-radius: var(--r-sm); }
+.addrow input { flex: 1 1 200px; min-width: 0; height: 42px; font-size: 15px; border-radius: 999px; padding-inline: 16px; }
 .addrow .add-ico {
   width: 42px;
   height: 42px;
@@ -48,7 +48,7 @@
   font-size: 1.35rem;
   font-weight: 700;
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: 50%;
   background: var(--k, var(--a));
   color: var(--on-k);
 }
@@ -60,7 +60,7 @@
   font-weight: 600;
   white-space: nowrap;
   flex: 0 0 auto;
-  border-radius: var(--r-sm);
+  border-radius: 999px;
 }
 .addrow .add-btn-pri { border: 0; background: var(--a); color: var(--on-k); font-weight: 700; }
 .addrow .add-btn-pri:hover { opacity: .9; }
@@ -143,7 +143,7 @@
 .list li .sub button { font-size: 1.1rem; padding: 0 6px; }
 .subadd { display: flex; gap: 6px; margin-top: 2px; }
 .subadd input { flex: 1; min-width: 0; font-size: 14px; padding: 7px 10px; }
-.list li .subadd button { padding: 0 13px; background: var(--k); color: var(--on-k); border-radius: var(--r-sm); font-size: 1.1rem; font-weight: 700; }
+.list li .subadd button { padding: 0 13px; background: var(--k); color: var(--on-k); border-radius: 999px; font-size: 1.1rem; font-weight: 700; }
 .pt { font-style: normal; font-size: .72rem; color: var(--mute); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
 
 .box-sug-panel { margin: 0 0 12px; padding: 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--k) 8%, var(--bg)); display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow-y: auto; }
@@ -622,7 +622,7 @@
   font-weight: 600;
   line-height: 1.25;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--evc) 18%, var(--card));
   border-left: 2.5px solid var(--evc);
   color: var(--text);
@@ -641,7 +641,7 @@
   font-size: .66rem;
   line-height: 1.25;
   padding: 2px 5px;
-  border-radius: 5px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--d) 16%, var(--card));
   color: var(--text);
   border-left: 2.5px solid var(--d);
@@ -748,7 +748,7 @@
 .fc-big { font: 700 2.3rem/1.05 var(--display); font-variant-numeric: tabular-nums; }
 .fc-wk { display: flex; gap: 8px; align-items: flex-end; height: 104px; margin-top: 14px; }
 .fc-c { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; }
-.fc-c i { display: block; width: 100%; max-width: 34px; border-radius: 6px 6px 2px 2px; background: var(--a); }
+.fc-c i { display: block; width: 100%; max-width: 34px; border-radius: 999px 999px 4px 4px; background: var(--a); }
 .fc-c small { color: var(--mute); font-size: .7rem; }
 .fc-em { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
 .fc-badge { width: 58px; height: 58px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font: 800 1.4rem var(--display); color: #fff; box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .28); flex: 0 0 auto; }
@@ -835,7 +835,7 @@
 .auth-brand h1 { font-size: 1.65rem; margin: 0 0 4px; }
 .auth-sub { margin: 0; color: var(--mute); font-size: .86rem; line-height: 1.45; }
 .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--bg); border-radius: var(--r-md); margin-bottom: 18px; }
-.auth-tab { border: 0; background: transparent; color: var(--mute); font-weight: 600; font-size: .9rem; padding: 8px 10px; border-radius: 9px; }
+.auth-tab { border: 0; background: transparent; color: var(--mute); font-weight: 600; font-size: .9rem; padding: 8px 10px; border-radius: 20px; }
 .auth-tab.on { background: var(--card); color: var(--text); box-shadow: var(--sh1); }
 .auth-form { display: flex; flex-direction: column; gap: 13px; }
 .auth-field { display: flex; flex-direction: column; gap: 5px; }
@@ -847,7 +847,7 @@
 .auth-link:hover { text-decoration: underline; }
 .pw-wrap { position: relative; display: flex; align-items: center; }
 .pw-wrap input { padding-right: 64px; }
-.pw-tog { position: absolute; right: 6px; border: 0; background: transparent; color: var(--mute); font-size: .78rem; font-weight: 600; padding: 5px 8px; border-radius: 6px; }
+.pw-tog { position: absolute; right: 6px; border: 0; background: transparent; color: var(--mute); font-size: .78rem; font-weight: 600; padding: 5px 8px; border-radius: 999px; }
 .pw-tog:hover { color: var(--text); background: var(--card-2); }
 .auth-chk { display: flex; align-items: center; gap: 8px; font-size: .84rem; color: var(--mute); cursor: pointer; user-select: none; }
 .auth-chk input[type=checkbox] { width: 17px; height: 17px; padding: 0; accent-color: var(--a); flex: 0 0 auto; cursor: pointer; }
@@ -865,7 +865,7 @@
 .human-ref { border: 0; background: var(--card-2); color: var(--mute); font-size: .75rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; }
 .human-ref:hover { color: var(--text); }
 .human-row { display: flex; align-items: center; gap: 10px; }
-.human-svg { width: 130px; height: 42px; flex: 0 0 auto; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
+.human-svg { width: 130px; height: 42px; flex: 0 0 auto; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
 .human-row input { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; text-align: center; }
 .otp-head h2 { margin: 0 0 4px; font-size: 1.15rem; }
 .otp-demo { padding: 10px 12px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--a) 12%, var(--card)); font-size: .84rem; line-height: 1.45; }
@@ -938,7 +938,7 @@
     width: 40px;
     height: 40px;
     padding: 0;
-    border-radius: 10px;
+    border-radius: 50%;
     background: var(--card);
     box-shadow: var(--sh1);
   }
@@ -988,7 +988,7 @@
   .copilot-actions { width: 100%; justify-content: flex-end; }
   .cal { padding: 12px; }
   .cal-g { gap: 3px; }
-  .cal-d { min-height: 58px; padding: 5px 4px; }
+  .cal-d { min-height: 58px; padding: 5px 4px; border-radius: 14px; }
   .cal-ev { display: none; }
   .dot.ev { display: inline-block; }
   .cal-pd { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border-left: 0; }

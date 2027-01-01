@@ -273,7 +273,7 @@
   font-size: 1.2rem;
   line-height: 1;
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: 999px;
   flex: 0 0 auto;
 }
 .copilot-close:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
@@ -550,7 +550,7 @@
 .habits-strip-head h2 { margin: 0; font-size: 1.05rem; }
 .habits-strip-head p { margin: 2px 0 0; color: var(--mute); font-size: .82rem; }
 .habits-strip-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
-.habits-collapse { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: var(--card-2); color: var(--mute); font-weight: 700; }
+.habits-collapse { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--card-2); color: var(--mute); font-weight: 700; }
 .habits-collapse:hover { color: var(--text); }
 .habits-strip.is-collapsed .habits-pills,
 .habits-strip.is-collapsed .habits-strip-head p { display: none; }
@@ -719,7 +719,7 @@
   width: 34px;
   height: 34px;
   flex: 0 0 auto;
-  border-radius: 11px;
+  border-radius: 50%;
   background: color-mix(in srgb, var(--a) 13%, var(--card));
   color: var(--a);
   font: 500 1.35rem/1 var(--font);

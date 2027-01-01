@@ -40,10 +40,10 @@
   --font: "Figtree", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --display: "Bricolage Grotesque", "Figtree", system-ui, sans-serif;
 
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
-  --r-xl: 20px;
+  --r-sm: 16px;
+  --r-md: 24px;
+  --r-lg: 28px;
+  --r-xl: 32px;
 
   --sh1: 0 1px 2px rgba(22, 26, 43, .04), 0 6px 20px rgba(22, 26, 43, .05);
   --sh2: 0 2px 6px rgba(22, 26, 43, .06), 0 18px 40px rgba(22, 26, 43, .12);
@@ -306,12 +306,12 @@ input:focus, textarea:focus, select:focus {
   grid-template-columns: 1fr 1fr;
   gap: 4px;
   padding: 6px;
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--card-2);
   flex: 0 0 auto;
 }
-.brand-logo { width: 34px; height: 34px; padding: 5px; gap: 3px; border-radius: 9px; }
-.auth-logo span { border-radius: 3px; }
+.brand-logo { width: 34px; height: 34px; padding: 5px; gap: 3px; border-radius: 12px; }
+.auth-logo span { border-radius: 4px; }
 .auth-logo span:nth-child(1) { background: var(--d); }
 .auth-logo span:nth-child(2) { background: var(--a); }
 .auth-logo span:nth-child(3) { background: var(--c); }
@@ -335,7 +335,7 @@ input:focus, textarea:focus, select:focus {
   width: 100%;
   padding: 9px 11px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 999px;
   background: transparent;
   color: var(--mute);
   font-size: .9rem;
@@ -390,7 +390,7 @@ input:focus, textarea:focus, select:focus {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--card-2) 72%, transparent);
   min-width: 0;
 }
