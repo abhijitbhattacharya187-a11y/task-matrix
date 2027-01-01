@@ -1,0 +1,337 @@
+/* ---------------------------------------------------------------------------
+ * 16. Apple Fluid Interface: Spring Physics, Zoom Modals, Sliding Pills & Morphs
+ *     (GPU-only transform + opacity; guarded by prefers-reduced-motion)
+ * --------------------------------------------------------------------------- */
+
+/* Shared frosted backdrop behind .full modals (#full, #day, #habits-full) */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  background: rgba(10, 12, 22, .48);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0;
+}
+.modal-backdrop.is-open { opacity: 1; }
+.modal-backdrop.is-closing { opacity: 0; pointer-events: none; }
+
+/* Mobile single-column quadrant switcher (hidden on desktop) */
+.q-mobile-tabs {
+  display: none;
+  position: relative;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border-radius: 999px;
+  background: var(--card-2);
+}
+.q-mobile-tab {
+  position: relative;
+  z-index: 1;
+  border: 0;
+  background: transparent;
+  color: var(--mute);
+  font-size: .78rem;
+  font-weight: 700;
+  padding: 7px 4px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.q-mobile-tab.on { color: var(--text); }
+.q-mobile-tabs .tab-pill-ind {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: calc((100% - 8px - 8px) / 5);
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--sh1);
+  pointer-events: none;
+  z-index: 0;
+  transform: translate3d(0, 0, 0);
+}
+@media (max-width: 680px) {
+  .q-mobile-tabs { display: grid; }
+  .grid[data-qfilter="imp-long"] .box:not(.q-imp-long),
+  .grid[data-qfilter="imp-short"] .box:not(.q-imp-short),
+  .grid[data-qfilter="low-long"] .box:not(.q-low-long),
+  .grid[data-qfilter="low-short"] .box:not(.q-low-short) { display: none; }
+}
+
+/* Sliding active pill indicator for segmented tabs */
+.auth-tabs, .coach-tabs { position: relative; }
+.auth-tabs .auth-tab, .coach-tabs .coach-tab { position: relative; z-index: 1; }
+.auth-tabs .tab-pill-ind {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: calc((100% - 12px) / 2);
+  border-radius: 9px;
+  background: var(--card);
+  box-shadow: var(--sh1);
+  pointer-events: none;
+  z-index: 0;
+  transform: translate3d(0, 0, 0);
+}
+.auth-tabs.has-pill .auth-tab.on { background: transparent; box-shadow: none; }
+
+.coach-tabs .tab-pill-ind {
+  position: absolute;
+  left: 12px;
+  bottom: 0;
+  height: 2px;
+  width: calc((100% - 32px) / 3);
+  border-radius: 2px;
+  background: var(--a);
+  pointer-events: none;
+  z-index: 0;
+  transform: translate3d(0, 0, 0);
+}
+.coach-tabs.has-pill .coach-tab.on { border-bottom-color: transparent; }
+
+.ch-tabs, .sug-tabs { position: relative; }
+.ch-tabs .ch-t, .sug-tabs .ch-t { position: relative; z-index: 1; }
+.ch-tabs.has-pill .ch-t.on, .sug-tabs.has-pill .ch-t.on { background: transparent; }
+.ch-tabs .tab-pill-ind, .sug-tabs .tab-pill-ind {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--text);
+  pointer-events: none;
+  z-index: 0;
+  transform-origin: 0 50%;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Global spring & smooth-settle transitions (GPU-friendly transform & opacity only) */
+  button,
+  .nv,
+  .box,
+  .list li,
+  .pv,
+  .sug-c,
+  .md-item,
+  .nc,
+  .habit-pill,
+  .habit-card,
+  .ch-t,
+  .auth-tab,
+  .coach-tab,
+  .q-mobile-tab,
+  .copilot-mic,
+  .coach-dock,
+  .coach-dock-mic,
+  .coach-mic-big {
+    transition:
+      transform var(--duration-fast) var(--spring),
+      opacity var(--duration-fast) var(--ease-settle);
+  }
+
+  /* Tactile press-down feedback on task cards and primary buttons */
+  .box:active,
+  .list li:active,
+  .pv:active,
+  .sug-c:active,
+  .md-item:active,
+  .nc:active,
+  .habit-card:active,
+  .copilot-go:active:not(:disabled),
+  .empty-btn:active:not(:disabled),
+  .habit-primary:active:not(:disabled),
+  .add-ico:active:not(:disabled),
+  .add-btn-pri:active:not(:disabled),
+  .fc-go:active:not(:disabled),
+  .auth-submit:active:not(:disabled),
+  .dash-sug-go:active:not(:disabled),
+  .sug-btn.pri:active:not(:disabled),
+  .coach-btn-pri:active:not(:disabled),
+  .nb-btn-pri:active:not(:disabled),
+  .evform .go:active:not(:disabled),
+  .ch-t:active:not(:disabled),
+  .q-mobile-tab:active {
+    transform: scale(0.97);
+  }
+
+  /* Task completion spring stamp */
+  @keyframes taskDonePop {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.028); }
+    100% { transform: scale(1); }
+  }
+  @keyframes checkStamp {
+    0% { transform: scale(0.75); }
+    60% { transform: scale(1.18); }
+    100% { transform: scale(1); }
+  }
+  .just-done { animation: taskDonePop var(--duration-normal) var(--spring); }
+  .just-done input[type=checkbox],
+  .just-done .ck { animation: checkStamp var(--duration-fast) var(--spring); }
+
+  /* Subtle CSS fallback enter animation for added cards / filtered views */
+  @keyframes fluidEnter {
+    from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.97); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  }
+  .fluid-enter { animation: fluidEnter var(--duration-normal) var(--ease-settle); }
+
+  /* Sliding active pill transitions (pure GPU transform) */
+  .tab-pill-ind {
+    transition:
+      transform var(--duration-normal) var(--spring),
+      opacity var(--duration-fast) var(--ease-settle);
+    will-change: transform;
+  }
+
+  /* Modal backdrop blur fade */
+  .modal-backdrop {
+    transition: opacity var(--duration-normal) var(--ease-settle);
+    will-change: opacity;
+  }
+  .modal-backdrop.is-closing {
+    transition: opacity var(--duration-fast) var(--ease-settle);
+  }
+
+  /* Modals (.full: Quadrant Add/Edit Task, Day Sheet, Habit Tracker) zoom & settle */
+  .full {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.94);
+    transition:
+      transform var(--duration-normal) var(--spring),
+      opacity var(--duration-fast) var(--ease-settle);
+    will-change: transform, opacity;
+  }
+  .full.is-open {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  .full.is-closing {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.94);
+    transition:
+      transform var(--duration-fast) var(--ease-settle),
+      opacity var(--duration-fast) var(--ease-settle);
+    pointer-events: none;
+  }
+  @media (max-width: 760px) {
+    .full {
+      transform: translate3d(0, 18px, 0) scale(0.96);
+    }
+    .full.is-open {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    .full.is-closing {
+      transform: translate3d(0, 18px, 0) scale(0.96);
+    }
+  }
+
+  /* AI Copilot reply banner zoom-in / reverse zoom-out */
+  .copilot-banner {
+    transform-origin: top center;
+    opacity: 0;
+    transform: scale(0.94);
+    transition:
+      transform var(--duration-normal) var(--spring),
+      opacity var(--duration-fast) var(--ease-settle);
+    will-change: transform, opacity;
+  }
+  .copilot-banner.is-open {
+    opacity: 1;
+    transform: scale(1);
+  }
+  .copilot-banner.is-closing {
+    opacity: 0;
+    transform: scale(0.94);
+    transition:
+      transform var(--duration-fast) var(--ease-settle),
+      opacity var(--duration-fast) var(--ease-settle);
+    pointer-events: none;
+  }
+
+  /* Coach Companion panel & bubble zoom transitions */
+  .coach-panel {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.94);
+    transition:
+      transform var(--duration-normal) var(--spring),
+      opacity var(--duration-fast) var(--ease-settle);
+    will-change: transform, opacity;
+  }
+  .coach-panel.is-open {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  .coach-panel.is-closing {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.94);
+    transition:
+      transform var(--duration-fast) var(--ease-settle),
+      opacity var(--duration-fast) var(--ease-settle);
+    pointer-events: none;
+  }
+  .coach-bubble {
+    animation: coachZoomIn var(--duration-normal) var(--spring);
+  }
+  @keyframes coachZoomIn {
+    from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.94); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  }
+
+  /* Mobile sidebar drawer spring slide */
+  @media (max-width: 760px) {
+    .side {
+      transition: transform var(--duration-normal) var(--ease-settle);
+      will-change: transform;
+    }
+    .scrim.on {
+      animation: backdropFade var(--duration-fast) var(--ease-settle);
+    }
+  }
+  @keyframes backdropFade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  /* Section / view cross-fade & slide */
+  @keyframes viewCrossFade {
+    from { opacity: 0; transform: translate3d(0, 10px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  section[data-sec].view-enter {
+    animation: viewCrossFade var(--duration-normal) var(--ease-settle);
+  }
+
+  /* Toast pop-in */
+  @keyframes toastPop {
+    from { opacity: 0; transform: translateX(-50%) translateY(10px) scale(0.94); }
+    to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  }
+  .toast {
+    animation: toastPop var(--duration-normal) var(--spring);
+  }
+
+  /* Native View Transitions API morphing for task cards & views */
+  ::view-transition-group(*) {
+    animation-duration: var(--duration-normal);
+    animation-timing-function: var(--ease-settle);
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: var(--duration-fast);
+    animation-timing-function: var(--ease-settle);
+  }
+  ::view-transition-old(tm-view),
+  ::view-transition-new(tm-view) {
+    animation-duration: var(--duration-normal);
+    animation-timing-function: var(--ease-settle);
+  }
+}
+
+section[data-sec]:not([hidden]) { view-transition-name: tm-view; }

@@ -23,8 +23,9 @@ An Eisenhower-matrix task manager for students, built as a static frontend + Clo
 
 ```
 ├── index.html                  # Single-page app shell
-├── style.css                   # Design system (light/dark/auto, 5 palettes)
-├── script.js                   # App logic (tasks, calendar, focus, auth UI, undo, search)
+├── css/                        # Design system (light/dark/auto, 5 palettes)
+├── js/                         # App logic (tasks, calendar, focus, auth UI, undo, search)
+├── sw.js, pwa.js, manifest.webmanifest  # Offline support and install
 ├── db.js                       # Supabase persistence layer (auth + sync + outbox)
 ├── habits.js                   # Habits module
 ├── coach.js                    # Personal Guide, achievements, celebrations & voice commands

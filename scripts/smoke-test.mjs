@@ -19,11 +19,11 @@ for (const rel of [
   "habits.js",
   "coach.js",
   "notebook.js",
-  "script.js"
+  "js/01-state.js", "js/02-ui.js", "js/03-calendar.js", "js/04-scoring-board.js", "js/05-suggestions.js", "js/06-settings.js", "js/07-google-calendar.js", "js/08-reminders-myday.js", "js/09-focus.js", "js/10-notes-projects.js", "js/11-auth.js", "js/12-copilot-boot.js", "pwa.js", "sw.js"
 ]) {
   execFileSync(process.execPath, ["--check", path.join(root, rel)]);
 }
-console.log("PASS syntax check (all 10 JS files)");
+console.log("PASS syntax check (all JS files)");
 
 // 2. HTML, CSS, wrangler.jsonc, and .assetsignore invariants
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -32,7 +32,8 @@ for (const token of ["copilot-mic-btn", "coach-root", "coach-confetti", "noteboo
 }
 assert.equal(/<script(?![^>]*src=)[^>]*>/i.test(html), false, "Inline <script> violates strict CSP");
 
-const css = fs.readFileSync(path.join(root, "style.css"), "utf8");
+const css = ["css/01-base.css", "css/02-dashboard.css", "css/03-screens.css", "css/04-coach.css", "css/05-notebook.css", "css/06-overlays-responsive.css"].map((f) => fs.readFileSync(path.join(root, f), "utf8")).join("");
+for (const m of html.matchAll(/(?:href|src)="(?!https?:|#)([^"]+)"/g)) assert.ok(fs.existsSync(path.join(root, m[1])), `Missing asset: ${m[1]}`);
 let depth = 0;
 for (const ch of css) {
   if (ch === "{") depth++;
@@ -55,7 +56,7 @@ assert.equal(assetsIgnore.includes("notebook.js"), false, "notebook.js must be s
 console.log("PASS HTML/CSS/CSP/wrangler/.assetsignore invariants");
 
 // 3. Static secret scan on frontend files & SQL hardening invariants
-for (const rel of ["index.html", "config.js", "db.js", "habits.js", "coach.js", "notebook.js", "script.js"]) {
+for (const rel of ["index.html", "config.js", "db.js", "habits.js", "coach.js", "notebook.js", "pwa.js", "sw.js", "js/01-state.js", "js/02-ui.js", "js/03-calendar.js", "js/04-scoring-board.js", "js/05-suggestions.js", "js/06-settings.js", "js/07-google-calendar.js", "js/08-reminders-myday.js", "js/09-focus.js", "js/10-notes-projects.js", "js/11-auth.js", "js/12-copilot-boot.js"]) {
   const txt = fs.readFileSync(path.join(root, rel), "utf8");
   assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(txt), false, `Potential Google API key in ${rel}`);
   assert.equal(/sb_secret_[0-9A-Za-z_-]+/.test(txt), false, `Supabase secret key in ${rel}`);

@@ -66,7 +66,7 @@ const CSP = [
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: data:",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://www.googleapis.com https://accounts.google.com",
+  "connect-src 'self' https://cdn.jsdelivr.net https://*.supabase.co wss://*.supabase.co https://www.googleapis.com https://accounts.google.com",
   "frame-src https://accounts.google.com",
   "object-src 'none'",
   "base-uri 'self'",

@@ -27,3 +27,5 @@ config.local.js
 backup-*
 backup-*/**
 *.zip
+.github
+.github/**
