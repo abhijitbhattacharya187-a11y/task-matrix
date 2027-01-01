@@ -18,4 +18,5 @@ README.md
 node_modules
 node_modules/**
 *.sql
+config.local.js
 .assetsignore

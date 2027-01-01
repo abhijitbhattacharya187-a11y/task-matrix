@@ -77,6 +77,25 @@
     return m ? m[1] : null;
   }
 
+  function isSafeKey(k) {
+    return typeof k === "string" && k !== "__proto__" && k !== "constructor" && k !== "prototype";
+  }
+
+  function safeAssignOwn(target, src) {
+    if (!src || typeof src !== "object" || Array.isArray(src)) return target;
+    Object.keys(src).forEach(function (k) {
+      if (isSafeKey(k)) target[k] = src[k];
+    });
+    return target;
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== "string") return null;
+    var s = raw.trim();
+    if (!s || s.length > 2048 || /[\x00-\x1F\x7F]/.test(s) || !/^https?:\/\//i.test(s)) return null;
+    return s;
+  }
+
   function localDateStr(date) {
     var d = date || new Date();
     return d.getFullYear() + "-" +
@@ -160,7 +179,10 @@
       daily_score_ledger: {},
       focus_sessions: {},
       suggestion_dismissals: {},
-      gcal_sync_queue: {}
+      gcal_sync_queue: {},
+      notebooks: {},
+      notebook_sources: {},
+      notebook_artifacts: {}
     };
 
     function resetSnapshots() {
@@ -837,11 +859,14 @@
           client.from("focus_sessions").select("*").eq("user_id", uid).order("started_at", { ascending: true }),
           client.from("suggestion_dismissals").select("*").eq("user_id", uid),
           client.from("reminder_states").select("*").eq("user_id", uid),
-          client.from("gcal_sync_queue").select("*").eq("user_id", uid).order("created_at", { ascending: true })
+          client.from("gcal_sync_queue").select("*").eq("user_id", uid).order("created_at", { ascending: true }),
+          client.from("notebooks").select("*").eq("user_id", uid).order("updated_at", { ascending: false }),
+          client.from("notebook_sources").select("*").eq("user_id", uid).order("sort_order", { ascending: true }),
+          client.from("notebook_artifacts").select("*").eq("user_id", uid).order("created_at", { ascending: false })
         ]);
       }).then(function (results) {
-        var names = ["profiles", "user_settings", "tasks", "subtasks", "projects", "project_tasks", "notes", "calendar_events", "daily_score_ledger", "focus_sessions", "suggestion_dismissals", "reminder_states", "gcal_sync_queue"];
-        var optionalTables = { calendar_events: true, gcal_sync_queue: true, reminder_states: true, suggestion_dismissals: true };
+        var names = ["profiles", "user_settings", "tasks", "subtasks", "projects", "project_tasks", "notes", "calendar_events", "daily_score_ledger", "focus_sessions", "suggestion_dismissals", "reminder_states", "gcal_sync_queue", "notebooks", "notebook_sources", "notebook_artifacts"];
+        var optionalTables = { calendar_events: true, gcal_sync_queue: true, reminder_states: true, suggestion_dismissals: true, notebooks: true, notebook_sources: true, notebook_artifacts: true };
         var partialWarnings = [];
         missingTables = {};
         for (var i = 0; i < results.length; i++) {
@@ -881,6 +906,9 @@
         var dismRows = results[10].data || [];
         var remRows = results[11].data || [];
         var gqRows = results[12].data || [];
+        var nbRows = results[13].data || [];
+        var nbSrcRows = results[14].data || [];
+        var nbArtRows = results[15].data || [];
 
         var subsByTask = {};
         subRows.forEach(function (sr) {
@@ -933,13 +961,14 @@
           return me;
         });
 
-        var extra = (us.extra_prefs && typeof us.extra_prefs === "object") ? us.extra_prefs : {};
-        var bank = Object.assign({ "imp-long": 0, "imp-short": 0, "low-long": 0, "low-short": 0 }, extra.bank || {});
+        var extra = (us.extra_prefs && typeof us.extra_prefs === "object" && !Array.isArray(us.extra_prefs)) ? us.extra_prefs : {};
+        var bank = safeAssignOwn({ "imp-long": 0, "imp-short": 0, "low-long": 0, "low-short": 0 }, extra.bank);
         var bankDays = {};
         var bankDayQ = {};
         scoreRows.forEach(function (sr) {
+          if (!isSafeKey(sr.score_date)) return;
           bankDays[sr.score_date] = sr.total_points || 0;
-          bankDayQ[sr.score_date] = sr.quadrant_points || { "imp-long": 0, "imp-short": 0, "low-long": 0, "low-short": 0 };
+          bankDayQ[sr.score_date] = safeAssignOwn({ "imp-long": 0, "imp-short": 0, "low-long": 0, "low-short": 0 }, sr.quadrant_points);
           lastSyncedSnapshots.daily_score_ledger[sr.score_date] = JSON.stringify({
             user_id: uid,
             score_date: sr.score_date,
@@ -956,6 +985,7 @@
 
         var sugDismissed = {};
         dismRows.forEach(function (dr) {
+          if (!isSafeKey(dr.suggestion_key)) return;
           sugDismissed[dr.suggestion_key] = dr.expires_at || (Date.now() + 7 * 864e5);
           lastSyncedSnapshots.suggestion_dismissals[dr.suggestion_key] = JSON.stringify({
             user_id: uid,
@@ -967,9 +997,7 @@
 
         var rdone = {};
         remRows.forEach(function (rr) {
-          if (rr.done_keys && typeof rr.done_keys === "object" && !Array.isArray(rr.done_keys)) {
-            Object.assign(rdone, rr.done_keys);
-          }
+          safeAssignOwn(rdone, rr.done_keys);
         });
 
         var gcalQueue = gqRows.map(function (gr) {
@@ -990,10 +1018,66 @@
           return item;
         });
 
+        var srcByNb = {};
+        nbSrcRows.forEach(function (sr) {
+          var safeSrcUrl = safeHttpUrl(sr.source_url);
+          var rowObj = {
+            id: sr.id, user_id: uid, notebook_id: sr.notebook_id,
+            source_type: sr.source_type || "text", title: sr.title || "Source",
+            content: sr.content || "", source_url: safeSrcUrl,
+            mime_type: sr.mime_type || null, selected: sr.selected !== false,
+            sort_order: sr.sort_order || 0
+          };
+          lastSyncedSnapshots.notebook_sources[sr.id] = JSON.stringify(rowObj);
+          if (!srcByNb[sr.notebook_id]) srcByNb[sr.notebook_id] = [];
+          srcByNb[sr.notebook_id].push({
+            id: sr.id, type: rowObj.source_type, title: rowObj.title,
+            content: rowObj.content, url: safeSrcUrl || "",
+            mimeType: rowObj.mime_type || "", selected: rowObj.selected,
+            ts: sr.updated_at ? new Date(sr.updated_at).getTime() : Date.now()
+          });
+        });
+
+        var artByNb = {};
+        nbArtRows.forEach(function (ar) {
+          var rowObj = {
+            id: ar.id, user_id: uid, notebook_id: ar.notebook_id,
+            artifact_type: ar.artifact_type || "note", title: ar.title || "Artifact",
+            payload: (ar.payload && typeof ar.payload === "object") ? ar.payload : {},
+            language: ar.language || "en-US"
+          };
+          lastSyncedSnapshots.notebook_artifacts[ar.id] = JSON.stringify(rowObj);
+          if (!artByNb[ar.notebook_id]) artByNb[ar.notebook_id] = [];
+          artByNb[ar.notebook_id].push({
+            id: ar.id, type: rowObj.artifact_type, title: rowObj.title,
+            payload: rowObj.payload, language: rowObj.language,
+            ts: ar.created_at ? new Date(ar.created_at).getTime() : Date.now()
+          });
+        });
+
+        var notebooks = nbRows.map(function (nr) {
+          var rowObj = {
+            id: nr.id, user_id: uid, task_id: nr.task_id || null,
+            title: nr.title || "Untitled Notebook", summary: nr.summary || "",
+            language: nr.language || "auto",
+            chat_history: Array.isArray(nr.chat_history) ? nr.chat_history : []
+          };
+          lastSyncedSnapshots.notebooks[nr.id] = JSON.stringify(rowObj);
+          return {
+            id: nr.id, taskId: rowObj.task_id || "", title: rowObj.title,
+            summary: rowObj.summary, language: rowObj.language,
+            chat: rowObj.chat_history,
+            sources: srcByNb[nr.id] || [],
+            artifacts: artByNb[nr.id] || [],
+            ts: nr.updated_at ? new Date(nr.updated_at).getTime() : Date.now()
+          };
+        });
+
         setSyncState({
           status: readOutbox(uid).length ? "offline" : "saved",
-          error: partialWarnings.length ? "Calendar saved locally" : "",
+          error: missingTables.calendar_events ? "Calendar saved locally" : "",
           calendarLocal: !!missingTables.calendar_events,
+          notebooksLocal: !!(missingTables.notebooks || missingTables.notebook_sources || missingTables.notebook_artifacts),
           lastSyncedAt: Date.now()
         });
 
@@ -1008,16 +1092,19 @@
             chart: extra.chart || { type: "bar", range: 7 },
             rset: extra.rset || { lead: 1, evLead: 30, notif: false },
             gcalCfg: extra.gcalCfg || { autoSync: us.gcal_auto_sync !== false, reminderMin: 15, lastSync: 0, wasConnected: false, connectedEmail: "" },
-            taskGcalIds: (extra.taskGcalIds && typeof extra.taskGcalIds === "object") ? extra.taskGcalIds : {},
+            taskGcalIds: safeAssignOwn({}, extra.taskGcalIds),
             focusCur: extra.focusCur || null,
             lastRolloverDay: us.last_rollover_day || "",
-            bank: bank
+            bank: bank,
+            coachCfg: (extra.coachCfg && typeof extra.coachCfg === "object" && !Array.isArray(extra.coachCfg)) ? extra.coachCfg : null
           },
           tasks: tasks,
           suggestions: suggestions,
           notes: notes,
           projects: projects,
           events: events,
+          notebooks: notebooks,
+          notebooksCloudAvailable: !(missingTables.notebooks || missingTables.notebook_sources || missingTables.notebook_artifacts),
           bank: bank,
           bankDays: bankDays,
           bankDayQ: bankDayQ,
@@ -1143,7 +1230,7 @@
           writeOutbox(uid, latest);
           return step();
         }).catch(function (err) {
-          if (isSchemaCacheError(err) && (nextOp.table === "calendar_events" || nextOp.table === "gcal_sync_queue" || nextOp.table === "reminder_states" || nextOp.table === "suggestion_dismissals")) {
+          if (isSchemaCacheError(err) && (nextOp.table === "calendar_events" || nextOp.table === "gcal_sync_queue" || nextOp.table === "reminder_states" || nextOp.table === "suggestion_dismissals" || nextOp.table === "notebooks" || nextOp.table === "notebook_sources" || nextOp.table === "notebook_artifacts")) {
             missingTables[nextOp.table] = true;
             if (typeof console !== "undefined" && console.warn) {
               console.warn("[TaskMatrix] Skipping unavailable table:", nextOp.table, err.message || err.code);
@@ -1419,7 +1506,8 @@
           gcalCfg: settings.gcalCfg || { autoSync: true, reminderMin: 15, lastSync: 0, wasConnected: false, connectedEmail: "" },
           taskGcalIds: settings.taskGcalIds || {},
           focusCur: settings.focusCur || null,
-          bank: settings.bank || { "imp-long": 0, "imp-short": 0, "low-long": 0, "low-short": 0 }
+          bank: settings.bank || { "imp-long": 0, "imp-short": 0, "low-long": 0, "low-short": 0 },
+          coachCfg: (settings.coachCfg && typeof settings.coachCfg === "object") ? settings.coachCfg : null
         }
       };
       return dispatchOps(uid, [{
@@ -1431,6 +1519,77 @@
         rows: [row],
         ts: Date.now()
       }]);
+    }
+
+    function syncNotebooks(uid, notebooks) {
+      if (!uid || missingTables.notebooks || missingTables.notebook_sources || missingTables.notebook_artifacts) {
+        return Promise.resolve();
+      }
+      var list = Array.isArray(notebooks) ? notebooks : [];
+      var nbRows = [];
+      var srcRows = [];
+      var artRows = [];
+      var validTypes = { text: true, url: true, file: true, task: true, note: true, project: true };
+      var validArtTypes = {
+        briefing: true, study_guide: true, faq: true, timeline: true,
+        quiz: true, flashcards: true, mind_map: true, audio_script: true,
+        slides: true, note: true
+      };
+      list.forEach(function (nb) {
+        if (!nb || !nb.id) return;
+        var nbId = ensureUuid(nb.id);
+        var rawTaskId = nb.taskId ? ensureUuid(nb.taskId) : null;
+        var safeTaskId = (rawTaskId && lastSyncedSnapshots.tasks[rawTaskId]) ? rawTaskId : null;
+        nbRows.push({
+          id: nbId,
+          user_id: uid,
+          task_id: safeTaskId,
+          title: String(nb.title || "Untitled Notebook").trim().slice(0, 160) || "Untitled Notebook",
+          summary: String(nb.summary || "").slice(0, 2000),
+          language: String(nb.language || "auto").slice(0, 24),
+          chat_history: Array.isArray(nb.chat) ? nb.chat.slice(-40) : []
+        });
+        (Array.isArray(nb.sources) ? nb.sources : []).forEach(function (s, idx) {
+          if (!s || !s.id) return;
+          var sId = ensureUuid(s.id);
+          srcRows.push({
+            id: sId,
+            user_id: uid,
+            notebook_id: nbId,
+            source_type: validTypes[s.type] ? s.type : "text",
+            title: String(s.title || "Source").trim().slice(0, 180) || "Source",
+            content: String(s.content || "").slice(0, 100000),
+            source_url: safeHttpUrl(s.url),
+            mime_type: s.mimeType ? String(s.mimeType).slice(0, 120) : null,
+            selected: s.selected !== false,
+            sort_order: idx
+          });
+        });
+        (Array.isArray(nb.artifacts) ? nb.artifacts : []).forEach(function (a) {
+          if (!a || !a.id) return;
+          var aId = ensureUuid(a.id);
+          artRows.push({
+            id: aId,
+            user_id: uid,
+            notebook_id: nbId,
+            artifact_type: validArtTypes[a.type] ? a.type : "note",
+            title: String(a.title || "Artifact").trim().slice(0, 180) || "Artifact",
+            payload: (a.payload && typeof a.payload === "object") ? a.payload : {},
+            language: String(a.language || "en-US").slice(0, 24)
+          });
+        });
+      });
+
+      var nbOps = diffUpsertAndDelete(uid, "notebooks", nbRows, "id", "notebooks");
+      var srcOps = diffUpsertAndDelete(uid, "notebook_sources", srcRows, "id", "notebook_sources");
+      var artOps = diffUpsertAndDelete(uid, "notebook_artifacts", artRows, "id", "notebook_artifacts");
+      var ops = [];
+      // Upsert parent notebooks before child sources/artifacts; delete children before parents.
+      nbOps.filter(function (o) { return o.action === "upsert"; }).forEach(function (o) { ops.push(o); });
+      srcOps.forEach(function (o) { ops.push(o); });
+      artOps.forEach(function (o) { ops.push(o); });
+      nbOps.filter(function (o) { return o.action === "delete"; }).forEach(function (o) { ops.push(o); });
+      return dispatchOps(uid, ops);
     }
 
     function importLegacySnapshot(uid, payload) {
@@ -1465,6 +1624,9 @@
       friendlyError: friendlyError,
       isSchemaCacheError: isSchemaCacheError,
       isCalendarCloudAvailable: function () { return !missingTables.calendar_events; },
+      isNotebooksCloudAvailable: function () {
+        return !(missingTables.notebooks || missingTables.notebook_sources || missingTables.notebook_artifacts);
+      },
       signUp: signUp,
       signIn: signIn,
       signInWithGoogle: signInWithGoogle,
@@ -1486,6 +1648,7 @@
       syncReminders: syncReminders,
       syncGcalQueue: syncGcalQueue,
       syncSettings: syncSettings,
+      syncNotebooks: syncNotebooks,
       importLegacySnapshot: importLegacySnapshot
     };
   }

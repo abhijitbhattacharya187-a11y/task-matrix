@@ -8,6 +8,7 @@
     logs: [],
     onPushToQ2: null,
     onToast: null,
+    onHabitComplete: null,
     loading: false,
     pending: Object.create(null)
   };
@@ -113,6 +114,17 @@
       if (state.userId !== uid) return;
       delete state.pending[key];
       render();
+      if (completed && typeof state.onHabitComplete === "function") {
+        try {
+          var stats = getStats();
+          state.onHabitComplete({
+            habit: habit,
+            streak: currentStreak(habit, date, state.logs),
+            completedToday: stats.completedToday,
+            dueToday: stats.dueToday
+          });
+        } catch (cbErr) {}
+      }
     }).catch(function (error) {
       if (state.userId !== uid) return;
       delete state.pending[key];
@@ -482,6 +494,7 @@
     state.userId = userId;
     state.onPushToQ2 = opts.onPushToQ2 || null;
     state.onToast = opts.onToast || null;
+    state.onHabitComplete = opts.onHabitComplete || null;
     var open = document.getElementById("habits-open");
     if (open && !open.dataset.bound) {
       open.dataset.bound = "true";
@@ -512,6 +525,31 @@
     return load();
   }
 
+  function getStats() {
+    var today = getLocalDateString();
+    var totalHabits = state.habits.length;
+    var dueCount = 0;
+    var completedToday = 0;
+    var bestStreak = 0;
+    state.habits.forEach(function (habit) {
+      if (dueToday(habit, today)) {
+        dueCount++;
+        var done = state.logs.some(function (log) {
+          return log.habit_id === habit.id && log.completed_date === today;
+        });
+        if (done) completedToday++;
+      }
+      var st = currentStreak(habit, today, state.logs);
+      if (st > bestStreak) bestStreak = st;
+    });
+    return {
+      totalHabits: totalHabits,
+      dueToday: dueCount,
+      completedToday: completedToday,
+      bestStreak: bestStreak
+    };
+  }
+
   function reset() {
     state.client = null;
     state.userId = "";
@@ -519,6 +557,7 @@
     state.logs = [];
     state.pending = Object.create(null);
     state.onPushToQ2 = null;
+    state.onHabitComplete = null;
     state.loading = false;
     lastFocusEl = null;
     var modal = document.getElementById("habits-full");
@@ -539,7 +578,8 @@
     isOpen: isOpen,
     closeView: closeView,
     getLocalDateString: getLocalDateString,
-    currentStreak: currentStreak
+    currentStreak: currentStreak,
+    getStats: getStats
   };
   root.TaskMatrixHabits = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

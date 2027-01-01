@@ -149,6 +149,7 @@
 <button class="nv" type="button" data-s="calendar"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Calendar</button>
 <button class="nv" type="button" data-s="focus"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg>Focus</button>
 <button class="nv" type="button" data-s="notes"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>Notes</button>
+<button class="nv" type="button" data-s="notebook"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/></svg>Notebook</button>
 <button class="nv" type="button" data-s="projects"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Projects</button>
 <button class="nv" type="button" data-s="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
 <div class="side-foot" id="side-foot" hidden>
@@ -184,8 +185,11 @@
   <div class="copilot" id="copilot" role="region" aria-label="AI Copilot">
     <form class="copilot-form" id="copilot-form">
       <svg class="copilot-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.4L18.2 9l-4.4 1.6L12 15l-1.8-4.4L5.8 9l4.4-1.6z"/><path d="M19 15l.8 1.9L21.7 17.7l-1.9.8L19 20.4l-.8-1.9-1.9-.8 1.9-.8z"/></svg>
-      <input class="copilot-in" id="copilot-in" type="text" maxlength="2000" placeholder="Brain dump tasks, break down a goal, or ask what to prioritize…" aria-label="Ask AI Copilot" autocomplete="off">
+      <input class="copilot-in" id="copilot-in" type="text" maxlength="2000" placeholder="Speak or type in any language to add, edit, finish, or delete tasks…" aria-label="Ask AI Copilot or give a command" autocomplete="off">
       <div class="copilot-actions">
+        <button class="copilot-mic" id="copilot-mic-btn" type="button" aria-label="Speak a command in any language" aria-pressed="false" title="Voice command in any language (Alt+V)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
+        </button>
         <button class="copilot-chip" id="copilot-review-btn" type="button" title="Review incomplete tasks and recommend top 2 for today">Prioritize today</button>
         <button class="copilot-go" id="copilot-go" type="submit">
           <span class="copilot-spin" id="copilot-spin" aria-hidden="true" hidden></span>
@@ -236,11 +240,17 @@
 <section data-sec="notes" id="notes">
   <div id="notes-content"></div>
 </section>
+<section data-sec="notebook" id="notebook">
+  <div id="notebook-content"></div>
+</section>
 <section data-sec="projects" id="projects">
   <div id="projects-content"></div>
 </section>
 </div>
-</main></div>
+</main>
+<div id="coach-confetti" class="coach-confetti" aria-hidden="true"></div>
+<div id="coach-root"></div>
+</div>
 <div class="scrim" id="scrim"></div>
 <div class="full" id="full" role="dialog" aria-modal="true" aria-label="Quadrant tasks" hidden></div>
 <div class="full" id="day" role="dialog" aria-modal="true" aria-label="Day details" hidden></div>
@@ -249,6 +259,8 @@
 <script src="config.js"></script>
 <script src="db.js"></script>
 <script src="habits.js"></script>
+<script src="coach.js"></script>
+<script src="notebook.js"></script>
 <script src="script.js"></script>
 </body>
 </html>

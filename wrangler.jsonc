@@ -1,7 +1,19 @@
 {
   "name": "task-matrix",
   "main": "worker.js",
-  "compatibility_date": "2026-12-16",
+  "compatibility_date": "2026-12-31",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
   "vars": {
     "SUPABASE_URL": "https://hctxzsxiifrrupkflfrv.supabase.co",
     "SUPABASE_ANON_KEY": "sb_publishable_-HPSQg_opGEB6FBd6SzBMA_YIGx48DN"
