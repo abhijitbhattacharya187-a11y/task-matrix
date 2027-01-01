@@ -19,6 +19,8 @@
  * - slides         : Presentation slide deck outline with speaker notes
  */
 
+import { consumeDailyAiQuota } from "../quota.js";
+
 const VALID_ACTIONS = [
   "ask",
   "extract_source",
@@ -1046,6 +1048,14 @@ export async function onRequestPost(context) {
 
   if (!geminiApiKey) {
     return jsonResponse({ error: "GEMINI_API_KEY is not configured on the Worker." }, 500, rateHeaders);
+  }
+
+  const quota = await consumeDailyAiQuota(supabaseUrl, supabaseAnonKey, accessToken);
+  if (quota === "exceeded") {
+    return jsonResponse({ error: "You've reached today's AI limit. Please try again tomorrow.", fallback: true }, 429, rateHeaders);
+  }
+  if (quota === "unavailable") {
+    return jsonResponse({ error: "Could not check your AI limit. Please try again.", fallback: true }, 503, rateHeaders);
   }
 
   if (action === "audio_tts") {

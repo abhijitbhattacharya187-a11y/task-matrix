@@ -3,13 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 
 // 1. JS syntax checks across all client & server modules
 for (const rel of [
   "worker.js",
+  "functions/quota.js",
   "functions/api/copilot.js",
   "functions/api/notebook.js",
   "config.js",
@@ -21,7 +23,7 @@ for (const rel of [
 ]) {
   execFileSync(process.execPath, ["--check", path.join(root, rel)]);
 }
-console.log("PASS syntax check (all 9 JS files)");
+console.log("PASS syntax check (all 10 JS files)");
 
 // 2. HTML, CSS, wrangler.jsonc, and .assetsignore invariants
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -70,9 +72,9 @@ assert.ok(sql005.includes("FROM public.tasks t"), "005 must verify task_id owner
 console.log("PASS frontend secret scan & SQL hardening invariants");
 
 // 4. Worker routes, /api/health, CSP, origin checks, and security headers
-const worker = (await import(path.join(root, "worker.js"))).default;
-const { onRequestPost: onCopilotPost } = await import(path.join(root, "functions/api/copilot.js"));
-const { onRequestPost: onNotebookPost } = await import(path.join(root, "functions/api/notebook.js"));
+const worker = (await import(pathToFileURL(path.join(root, "worker.js")).href)).default;
+const { onRequestPost: onCopilotPost } = await import(pathToFileURL(path.join(root, "functions/api/copilot.js")).href);
+const { onRequestPost: onNotebookPost } = await import(pathToFileURL(path.join(root, "functions/api/notebook.js")).href);
 
 {
   const req = new Request("https://task-matrix.example/api/health", { method: "GET" });
@@ -122,10 +124,14 @@ const origFetch = globalThis.fetch;
 const VALID_TEST_TOKEN = "ok-jwt-valid-test-token-12345";
 let mockUserId = "u-1";
 let mockMode = "ask";
+let mockQuotaAllowed = true;
 let lastGeminiReq = null;
 
 globalThis.fetch = async (url, init) => {
   const u = String(url);
+  if (u.endsWith("/rest/v1/rpc/consume_ai_quota")) {
+    return new Response(JSON.stringify(mockQuotaAllowed), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
   if (u.endsWith("/auth/v1/user")) {
     if (init?.headers?.Authorization === `Bearer ${VALID_TEST_TOKEN}`) {
       return new Response(JSON.stringify({ id: mockUserId }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -448,6 +454,18 @@ mockMode = "copilot";
   const resArr = await authedPost(onNotebookPost, { action: "extract_source", file: ["bad"] });
   assert.equal(resArr.status, 400);
 }
+
+// Daily AI quota: both endpoints stop before calling Gemini
+mockQuotaAllowed = false;
+for (const [fn, body] of [
+  [onCopilotPost, { prompt: "hi" }],
+  [onNotebookPost, { action: "ask", question: "q", sources: [{ id: "s1", title: "t", content: "c" }] }]
+]) {
+  const res = await authedPost(fn, body);
+  assert.equal(res.status, 429, "Over-quota request must return 429");
+  assert.match((await res.json()).error, /today's AI limit/);
+}
+mockQuotaAllowed = true;
 
 globalThis.fetch = origFetch;
 console.log("PASS API security, SSRF, streaming limits, sanitizers, TTS & copilot checks");

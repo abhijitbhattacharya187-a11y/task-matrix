@@ -8,6 +8,8 @@
  * - warm, encouraging personal guide / coach responses
  */
 
+import { consumeDailyAiQuota } from "../quota.js";
+
 const VALID_QUADRANTS = ["imp-long", "imp-short", "low-long", "low-short"];
 const VALID_ACTIONS = ["brain_dump", "task_breakdown", "board_review", "voice_command", "coach_guidance"];
 const VALID_OPS = [
@@ -754,6 +756,14 @@ export async function onRequestPost(context) {
   const userParts = audioPart
     ? [audioPart, { text: userPayload }]
     : [{ text: userPayload }];
+
+  const quota = await consumeDailyAiQuota(supabaseUrl, supabaseAnonKey, accessToken);
+  if (quota === "exceeded") {
+    return jsonResponse({ error: "You've reached today's AI limit. Please try again tomorrow." }, 429, rateHeaders);
+  }
+  if (quota === "unavailable") {
+    return jsonResponse({ error: "Could not check your AI limit. Please try again." }, 503, rateHeaders);
+  }
 
   let geminiRes;
   try {

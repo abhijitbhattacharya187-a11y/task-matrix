@@ -46,6 +46,19 @@ function rateLimited(key) {
   return bucket.count > RATE_LIMIT;
 }
 
+// Uses Cloudflare's rate limiting binding when configured; otherwise the in-memory limiter above.
+async function ipRateLimited(env, key) {
+  if (env && env.AI_RATE_LIMITER) {
+    try {
+      const { success } = await env.AI_RATE_LIMITER.limit({ key });
+      return !success;
+    } catch {
+      logEvent("warn", "rate_limiter_failed");
+    }
+  }
+  return rateLimited(key);
+}
+
 const CSP = [
   "default-src 'self'",
   "script-src 'self' https://cdn.jsdelivr.net https://accounts.google.com",
@@ -122,7 +135,7 @@ async function handleApiRoute(pathname, request, requestUrl, env, ctx, handler) 
 
   if (request.method === "POST") {
     const ipKey = `${pathname}:${clientIp(request)}`;
-    if (rateLimited(ipKey)) {
+    if (await ipRateLimited(env, ipKey)) {
       logEvent("warn", "ip_rate_limited", { route: pathname });
       return withSecurityHeaders(
         new Response(

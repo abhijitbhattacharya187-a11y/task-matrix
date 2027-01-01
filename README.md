@@ -53,7 +53,7 @@ An Eisenhower-matrix task manager for students, built as a static frontend + Clo
 ### 1. Supabase
 
 1. Create a project at [supabase.com](https://supabase.com)
-2. Run each migration in `supabase/migrations/` in order (`001` through `005`, SQL Editor → paste → run), plus `supabase-habits.sql`. All migrations are idempotent.
+2. Run each migration in `supabase/migrations/` in order (`001` through `006`, SQL Editor → paste → run), plus `supabase-habits.sql`. All migrations are idempotent.
 3. Copy your **Project URL** and **anon/publishable key** from Project Settings → API
 
 ### 2. Google OAuth (optional, for Calendar sync + Google sign-in)

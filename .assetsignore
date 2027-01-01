@@ -22,3 +22,8 @@ node_modules/**
 *.sql
 config.local.js
 .assetsignore
+
+# Local backups and archives must never be published
+backup-*
+backup-*/**
+*.zip
